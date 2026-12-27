@@ -101,7 +101,7 @@ export async function POST(req: Request) {
 
     const currentUser = await db.user.findUnique({
       where: { id: session.userId },
-      select: { status: true, customId: true, fullName: true, adminId: true },
+      select: { status: true, customId: true, fullName: true, adminId: true, createdAt: true },
     });
 
     const body = await req.json().catch(() => ({}));
@@ -171,15 +171,22 @@ export async function POST(req: Request) {
     }
 
     // Verify transaction on-chain directly via BSC JSON-RPC
-    // Allows any amount >= 0.01 USDT (0.50, 1.00, 10.00 etc.)
+    // Enforce freshness to block old BscScan TxHash replay attacks (must be after account creation & within 24h)
     const minAmount = 0.01;
+    const txOptions = {
+      minTimestampSec: currentUser?.createdAt
+        ? Math.floor(currentUser.createdAt.getTime() / 1000) - 60
+        : undefined,
+      maxAgeSeconds: 86400,
+    };
     let verification: any = null;
     for (const targetAddr of candidateAddresses) {
-      const v = await verifyOnChainTxHash(cleanHash, targetAddr, minAmount);
+      const v = await verifyOnChainTxHash(cleanHash, targetAddr, minAmount, txOptions);
       if (v.valid) {
         verification = v;
         break;
       }
+      if (!verification) verification = v;
     }
 
     if (!verification || !verification.valid) {

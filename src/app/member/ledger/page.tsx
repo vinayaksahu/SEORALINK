@@ -3,10 +3,11 @@ import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { FileText } from "lucide-react";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export default async function MemberLedgerPage() {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session) redirect(PORTAL_PATHS.memberLogin);
 
   const ledgers = await db.ledgerEntry.findMany({
     where: { userId: session.userId },

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 import { Lock, Mail, ShieldAlert, ArrowRight, AlertCircle } from "lucide-react";
 
 export default function AdminLoginPage() {
@@ -87,9 +88,17 @@ export default function AdminLoginPage() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-[#cbd5e1] uppercase tracking-wider">
-                Master Security Password
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-slate-700 dark:text-[#cbd5e1] uppercase tracking-wider">
+                  Master Security Password
+                </label>
+                <Link
+                  href={PORTAL_PATHS.adminForgot}
+                  className="text-[11px] font-bold text-[#b8860b] dark:text-[#d4af37] hover:underline"
+                >
+                  Forgot Password?
+                </Link>
+              </div>
               <div className="relative">
                 <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-[#64748b]" />
                 <input

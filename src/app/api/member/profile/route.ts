@@ -88,6 +88,13 @@ export async function PATCH(req: Request) {
       );
     }
 
+    if (/[<>]/.test(fullName) || /(onerror|onload|javascript:|<script)/i.test(fullName)) {
+      return NextResponse.json(
+        { error: "Full Name cannot contain HTML tags or script content." },
+        { status: 400 }
+      );
+    }
+
     // 2. Validate Email (Multiple member accounts may share the same email)
     const trimmedEmail = email ? email.trim().toLowerCase() : "";
     if (!trimmedEmail || !trimmedEmail.includes("@") || !trimmedEmail.includes(".")) {

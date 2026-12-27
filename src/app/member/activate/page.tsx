@@ -5,12 +5,13 @@ import { db } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { Zap, CheckCircle2, ArrowRight, LayoutDashboard, GitCommit } from "lucide-react";
 import ActivateFormClient from "./ActivateFormClient";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export const dynamic = "force-dynamic";
 
 export default async function MemberActivatePage() {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session) redirect(PORTAL_PATHS.memberLogin);
 
   const user = await db.user.findUnique({
     where: { id: session.userId },
@@ -24,7 +25,7 @@ export default async function MemberActivatePage() {
     },
   });
 
-  if (!user) redirect("/login");
+  if (!user) redirect(PORTAL_PATHS.memberLogin);
 
   const isActivated = user.status === "ACTIVE";
 

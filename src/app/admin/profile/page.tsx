@@ -1,7 +1,7 @@
 import React from "react";
 import { getSession, isAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import AdminProfileClient from "./AdminProfileClient";
 import { UserCheck } from "lucide-react";
 
@@ -11,7 +11,7 @@ export const revalidate = 0;
 export default async function AdminProfilePage() {
   const session = await getSession();
   if (!session || !isAdmin(session.role)) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const admin = await db.user.findUnique({
@@ -29,7 +29,7 @@ export default async function AdminProfilePage() {
   });
 
   if (!admin) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const totalMembers = await db.user.count({

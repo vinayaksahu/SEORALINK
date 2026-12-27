@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 import { Lock, Mail, User as UserIcon, Phone, Users, ArrowRight, AlertCircle, CheckCircle, Globe, ChevronDown, ShieldCheck } from "lucide-react";
 import { COUNTRIES, DEFAULT_COUNTRY, type Country } from "@/lib/countries";
 
@@ -545,7 +546,7 @@ function RegisterForm() {
 
           <div className="text-center pt-2 border-t border-[#1e293b] text-xs text-[#94a3b8]">
             Already a member?{" "}
-            <Link href="/login" className="text-[#d4af37] font-bold hover:underline">
+            <Link href={PORTAL_PATHS.memberLogin} className="text-[#d4af37] font-bold hover:underline">
               Sign In here
             </Link>
           </div>

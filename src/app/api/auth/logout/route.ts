@@ -1,19 +1,19 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { verifySessionToken } from "@/lib/auth";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 function getSafeRedirectTarget(redirectParam: string | null, isAdmin: boolean, isSuperRoot: boolean, referer: string): string {
-  if (isSuperRoot || redirectParam === "/superrootadminlogin" || referer.includes("/superrootadmin")) {
-    return "/superrootadminlogin";
+  if (isSuperRoot || redirectParam === PORTAL_PATHS.superRootLogin || referer.includes(PORTAL_PATHS.superRoot)) {
+    return PORTAL_PATHS.superRootLogin;
   }
-  if (isAdmin || redirectParam === "/adminlogin" || referer.includes("/admin")) {
-    return "/adminlogin";
+  if (isAdmin || redirectParam === PORTAL_PATHS.adminLogin || referer.includes("/admin")) {
+    return PORTAL_PATHS.adminLogin;
   }
-  // Only allow relative single-slash paths (blocks //evil.com open redirect)
   if (redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//") && !redirectParam.includes("\\")) {
     return redirectParam;
   }
-  return "/login";
+  return PORTAL_PATHS.memberLogin;
 }
 
 async function handleLogout(req: Request) {

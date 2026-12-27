@@ -4,10 +4,11 @@ import { db } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { TIER_NAMES, TIER_VALUES, NET_CASHOUT_VALUES } from "@/lib/constants";
 import { GitCommit, ShieldAlert, AlertCircle, ArrowUpRight, Zap, CheckCircle2 } from "lucide-react";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export default async function MemberQueuePage() {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session) redirect(PORTAL_PATHS.memberLogin);
 
   const user = await db.user.findUnique({
     where: { id: session.userId },
@@ -18,7 +19,7 @@ export default async function MemberQueuePage() {
     },
   });
 
-  if (!user) redirect("/login");
+  if (!user) redirect(PORTAL_PATHS.memberLogin);
 
   const activeEntry = user.queueEntries.find((q) => q.status === "WAITING");
   const currentTier = user.currentTier;

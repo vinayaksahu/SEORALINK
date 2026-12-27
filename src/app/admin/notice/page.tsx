@@ -1,6 +1,6 @@
 import React from "react";
 import { getSession } from "@/lib/auth";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { getBranchSystemConfig } from "@/lib/adminBranchConfig";
 import NoticePopClient from "./NoticePopClient";
 
@@ -12,7 +12,7 @@ const DEFAULT_SCROLLING_NOTICE =
 export default async function AdminNoticePage() {
   const session = await getSession();
   if (!session || (session.role !== "ADMIN" && session.role !== "SUPER_ADMIN" && session.role !== "SUPER_ROOT_ADMIN")) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const adminRef = session.userId;

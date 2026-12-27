@@ -18,6 +18,7 @@ import {
   GitCommit,
 } from "lucide-react";
 import { isUserSystemExited } from "@/lib/userStatus";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 import {
   getDepositProcessingModeForUser,
   getOrCreateMemberDepositAddress,
@@ -31,7 +32,7 @@ export const dynamic = "force-dynamic";
 
 export default async function MemberDepositPage() {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session) redirect(PORTAL_PATHS.memberLogin);
 
   const isSystemExited = await isUserSystemExited(session.userId);
 

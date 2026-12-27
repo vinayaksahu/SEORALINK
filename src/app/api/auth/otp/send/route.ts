@@ -6,6 +6,21 @@ import { getClientIp, checkRateLimitAsync, rateLimitResponse } from "@/lib/rateL
 import { isUserSystemExited } from "@/lib/userStatus";
 import { canUserSponsor } from "@/lib/referralPolicy";
 import { validateUsernameFormat } from "@/lib/utils";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
+import { recordActivity } from "@/lib/auditLogger";
+
+function hasMatchingRefererPath(req: Request, expectedPath: string): boolean {
+  const referer = req.headers.get("referer");
+  if (!referer) return false;
+  try {
+    const refUrl = new URL(referer);
+    const reqHost = req.headers.get("host");
+    if (reqHost && refUrl.host !== reqHost) return false;
+    return refUrl.pathname === expectedPath;
+  } catch {
+    return false;
+  }
+}
 
 export async function POST(req: Request) {
   try {
@@ -24,14 +39,32 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json();
-    const { purpose, email, sponsorCode, username, identifier } = body as {
+    const { purpose, email, sponsorCode, username, identifier, portal } = body as {
       purpose: OtpPurpose;
       email?: string;
       sponsorCode?: string;
       fullName?: string;
       username?: string;
       identifier?: string;
+      portal?: "admin" | "member";
     };
+    const isAdminReset = purpose === "FORGOT_PASSWORD" && portal === "admin";
+
+    if (isAdminReset) {
+      if (!hasMatchingRefererPath(req, PORTAL_PATHS.adminForgot)) {
+        return NextResponse.json({ error: "Not Found" }, { status: 404 });
+      }
+      const adminResetGlobal = await checkRateLimitAsync(`otp:admin_reset:${clientIp}`, {
+        maxRequests: 3,
+        windowSeconds: 900,
+      });
+      if (!adminResetGlobal.success) {
+        return rateLimitResponse(
+          adminResetGlobal.resetInSeconds,
+          `Too many admin recovery requests. Please wait ${Math.ceil(adminResetGlobal.resetInSeconds / 60)} minutes.`
+        );
+      }
+    }
 
     if (!purpose) {
       return NextResponse.json({ error: "OTP purpose is required" }, { status: 400 });
@@ -101,14 +134,16 @@ export async function POST(req: Request) {
       }
     }
 
-    // Check if feature is enabled for this branch
-    const isEnabled = await isOtpFeatureEnabled(purpose, resolvedAdminId);
-    if (!isEnabled) {
-      return NextResponse.json({
-        success: true,
-        bypassed: true,
-        message: "OTP verification is currently bypassed by system policy.",
-      });
+    // Check if feature is enabled for this branch (admin password reset ALWAYS requires OTP)
+    if (!isAdminReset) {
+      const isEnabled = await isOtpFeatureEnabled(purpose, resolvedAdminId);
+      if (!isEnabled) {
+        return NextResponse.json({
+          success: true,
+          bypassed: true,
+          message: "OTP verification is currently bypassed by system policy.",
+        });
+      }
     }
 
     let targetEmail = email ? email.toLowerCase().trim() : "";
@@ -147,14 +182,69 @@ export async function POST(req: Request) {
       const cleanIdentifier = identifier ? identifier.trim() : "";
       if (!cleanIdentifier) {
         return NextResponse.json(
-          { error: "Member ID or Username is required to identify which account password to reset." },
+          { error: isAdminReset ? "Admin ID is required." : "Member ID or Username is required to identify which account password to reset." },
           { status: 400 }
         );
       }
 
+      if (isAdminReset) {
+        const adminAccount = await db.user.findFirst({
+          where: {
+            email: { equals: targetEmail, mode: "insensitive" },
+            customId: { equals: cleanIdentifier, mode: "insensitive" },
+            role: { in: ["ADMIN", "SUPER_ADMIN"] },
+            status: "ACTIVE",
+          },
+          select: { id: true, fullName: true, customId: true, role: true },
+        });
+
+        // Return consistent success response even if not matched (prevents admin ID/email enumeration)
+        if (!adminAccount) {
+          await recordActivity({
+            req,
+            customId: cleanIdentifier.slice(0, 64),
+            role: "ADMIN",
+            action: "ADMIN_RESET_OTP_UNMATCHED",
+            category: "SECURITY",
+            details: { email: targetEmail },
+          });
+          return NextResponse.json({
+            success: true,
+            message: "If the Admin ID and email match an active administrator account, a 6-digit recovery code has been sent.",
+          });
+        }
+
+        const adminOtpResult = await generateAndSendOtp({
+          email: targetEmail,
+          purpose: "FORGOT_PASSWORD",
+          recipientName: `${adminAccount.fullName} (${adminAccount.customId})`,
+          adminId: adminAccount.id,
+          forceRequire: true,
+        });
+
+        await recordActivity({
+          req,
+          userId: adminAccount.id,
+          customId: adminAccount.customId,
+          fullName: adminAccount.fullName,
+          role: adminAccount.role,
+          adminId: adminAccount.id,
+          action: "ADMIN_RESET_OTP_SENT",
+          category: "SECURITY",
+          details: { sent: adminOtpResult.success },
+        });
+
+        return NextResponse.json({
+          success: true,
+          message: "If the Admin ID and email match an active administrator account, a 6-digit recovery code has been sent.",
+        });
+      }
+
+      // Member forgot password: strictly exclude ADMIN, SUPER_ADMIN, and SUPER_ROOT_ADMIN
       const user = await db.user.findFirst({
         where: {
           email: { equals: targetEmail, mode: "insensitive" },
+          role: "USER",
           OR: [
             { customId: { equals: cleanIdentifier, mode: "insensitive" } },
             { username: { equals: cleanIdentifier.toLowerCase(), mode: "insensitive" } },

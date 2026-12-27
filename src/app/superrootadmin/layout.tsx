@@ -1,6 +1,6 @@
 import React from "react";
 import { getSession } from "@/lib/auth";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 export default async function SuperRootAdminLayout({
   children,
@@ -9,7 +9,7 @@ export default async function SuperRootAdminLayout({
 }) {
   const session = await getSession();
   if (!session || session.role !== "SUPER_ROOT_ADMIN") {
-    redirect("/superrootadminlogin");
+    notFound();
   }
 
   return <>{children}</>;

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { LanguageSelector } from "@/components/LanguageSelector";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 import { Menu, X, ArrowRight, LogIn, UserPlus } from "lucide-react";
 
 export function LandingMobileNav() {
@@ -113,7 +114,7 @@ export function LandingMobileNav() {
 
           <div className="space-y-2 pt-1">
             <Link
-              href="/login"
+              href={PORTAL_PATHS.memberLogin}
               onClick={() => setIsOpen(false)}
               className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-bold text-slate-800 dark:text-white border border-[#d4af37]/40 hover:bg-[#d4af37]/10 transition-colors"
             >
@@ -121,7 +122,7 @@ export function LandingMobileNav() {
               <span>Sign In</span>
             </Link>
             <Link
-              href="/register"
+              href={PORTAL_PATHS.memberRegister}
               onClick={() => setIsOpen(false)}
               className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-extrabold btn-primary"
             >

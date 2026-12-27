@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { validateSessionTokenAgainstDb } from "@/lib/auth";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export async function POST(req: Request) {
   const cookieStore = await cookies();
@@ -31,12 +32,12 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true,
       message: "Returned to Super Root Commander Console",
-      redirectUrl: "/superrootadmin",
+      redirectUrl: PORTAL_PATHS.superRoot,
     });
   }
 
   const url = new URL(req.url);
-  return NextResponse.redirect(`${url.origin}/superrootadmin`, { status: 303 });
+  return NextResponse.redirect(`${url.origin}${PORTAL_PATHS.superRoot}`, { status: 303 });
 }
 
 export async function GET(req: Request) {

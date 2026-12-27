@@ -1,14 +1,14 @@
 import React from "react";
 import { getSession, isAdmin } from "@/lib/auth";
 import { db, withDbRetry } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import TreeView from "../simulator/TreeView";
 import { GitBranch, Users, GitCommit } from "lucide-react";
 
 export default async function AdminTreePage() {
   const session = await getSession();
   if (!session || !isAdmin(session.role)) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const [totalUsersCount, activeQueuesCount] = await withDbRetry(async () => {

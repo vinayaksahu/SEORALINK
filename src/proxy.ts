@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
+import { PORTAL_PATHS, isLegacyBlockedPath } from "@/lib/portalPaths";
 
 const DEFAULT_FALLBACK_SECRET = "seoralink-default-jwt-secret-key-2026-auth";
 const rawSecret = process.env.JWT_SECRET?.trim();
@@ -25,6 +26,19 @@ function getProxyClientIp(request: NextRequest): string {
   return "";
 }
 
+function applySecurityHeaders(response: NextResponse): NextResponse {
+  response.headers.set("X-Frame-Options", "SAMEORIGIN");
+  response.headers.set("X-Content-Type-Options", "nosniff");
+  response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  response.headers.set("X-XSS-Protection", "1; mode=block");
+  response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  return response;
+}
+
+function notFoundResponse(): NextResponse {
+  return applySecurityHeaders(new NextResponse("Not Found", { status: 404 }));
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const clientIp = getProxyClientIp(request);
@@ -48,17 +62,26 @@ export async function proxy(request: NextRequest) {
     return new NextResponse("Forbidden", { status: 403 });
   }
 
-  // Optional strict IP/Country allowlist for Super Root routes & APIs
+  // Hide old predictable auth & superroot URLs with 404 (prevents scanner discovery & brute-force)
+  if (isLegacyBlockedPath(pathname)) {
+    return notFoundResponse();
+  }
+
+  // Determine whether this request targets Super Root surface
+  const isSuperRootPanel =
+    pathname === PORTAL_PATHS.superRoot || pathname.startsWith(`${PORTAL_PATHS.superRoot}/`);
+  const isSuperRootLogin = pathname === PORTAL_PATHS.superRootLogin;
   const isSuperRootSurface =
-    pathname.startsWith("/superrootadmin") || pathname.startsWith("/api/superadmin");
+    isSuperRootPanel || isSuperRootLogin || pathname.startsWith("/api/superadmin");
+
   if (isSuperRootSurface) {
     const allowedIps = parseCsv(process.env.SUPERROOT_ALLOWED_IPS);
     if (allowedIps.length > 0 && (!clientIp || !allowedIps.includes(clientIp))) {
-      return new NextResponse("Forbidden", { status: 403 });
+      return notFoundResponse();
     }
     const allowedCountries = parseCsv(process.env.SUPERROOT_ALLOWED_COUNTRIES).map((c) => c.toUpperCase());
     if (allowedCountries.length > 0 && (!clientCountry || !allowedCountries.includes(clientCountry))) {
-      return new NextResponse("Forbidden", { status: 403 });
+      return notFoundResponse();
     }
   }
 
@@ -119,37 +142,89 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // 1. Protect /superrootadmin routes (except /superrootadminlogin)
-  if (pathname.startsWith("/superrootadmin") && pathname !== "/superrootadminlogin") {
-    if (!session || session.role !== "SUPER_ROOT_ADMIN") {
-      const superRootLoginUrl = new URL("/superrootadminlogin", request.url);
-      return NextResponse.redirect(superRootLoginUrl);
-    }
-  }
-
-  // 2. Prevent logged-in superrootadmin from hitting /superrootadminlogin
-  if (pathname === "/superrootadminlogin") {
+  // 1. Secret Super Root Login Portal
+  if (isSuperRootLogin) {
     if (session && session.role === "SUPER_ROOT_ADMIN") {
-      return NextResponse.redirect(new URL("/superrootadmin", request.url));
+      return NextResponse.redirect(new URL(PORTAL_PATHS.superRoot, request.url));
     }
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = "/superrootadminlogin";
+    return applySecurityHeaders(NextResponse.rewrite(rewriteUrl));
   }
 
-  // 3. Protect /member routes
+  // 2. Secret Super Root Console (return 404 when unauthenticated — never reveal panel path)
+  if (isSuperRootPanel) {
+    if (!session || session.role !== "SUPER_ROOT_ADMIN") {
+      return notFoundResponse();
+    }
+    const rewriteUrl = request.nextUrl.clone();
+    const suffix = pathname.slice(PORTAL_PATHS.superRoot.length);
+    rewriteUrl.pathname = `/superrootadmin${suffix}`;
+    return applySecurityHeaders(NextResponse.rewrite(rewriteUrl));
+  }
+
+  // 3. Secret Admin Login & Forgot Password Portals
+  if (pathname === PORTAL_PATHS.adminLogin) {
+    if (session) {
+      if (session.role === "SUPER_ROOT_ADMIN") {
+        return NextResponse.redirect(new URL(PORTAL_PATHS.superRoot, request.url));
+      }
+      if (session.role === "ADMIN" || session.role === "SUPER_ADMIN") {
+        return NextResponse.redirect(new URL("/admin", request.url));
+      }
+    }
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = "/adminlogin";
+    return applySecurityHeaders(NextResponse.rewrite(rewriteUrl));
+  }
+
+  if (pathname === PORTAL_PATHS.adminForgot) {
+    if (session && (session.role === "ADMIN" || session.role === "SUPER_ADMIN")) {
+      return NextResponse.redirect(new URL("/admin", request.url));
+    }
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = "/admin-forgot-password";
+    return applySecurityHeaders(NextResponse.rewrite(rewriteUrl));
+  }
+
+  // 4. Secret Member Login / Register / Forgot Password Portals
+  if (pathname === PORTAL_PATHS.memberLogin || pathname === PORTAL_PATHS.memberRegister) {
+    if (session) {
+      if (session.role === "SUPER_ROOT_ADMIN") {
+        return NextResponse.redirect(new URL(PORTAL_PATHS.superRoot, request.url));
+      }
+      if (session.role === "ADMIN" || session.role === "SUPER_ADMIN") {
+        return NextResponse.redirect(new URL("/admin", request.url));
+      }
+      return NextResponse.redirect(new URL("/member/dashboard", request.url));
+    }
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = pathname === PORTAL_PATHS.memberLogin ? "/login" : "/register";
+    return applySecurityHeaders(NextResponse.rewrite(rewriteUrl));
+  }
+
+  if (pathname === PORTAL_PATHS.memberForgot) {
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = "/forgot-password";
+    return applySecurityHeaders(NextResponse.rewrite(rewriteUrl));
+  }
+
+  // 5. Protect /member routes
   if (pathname.startsWith("/member")) {
     if (!session) {
-      const loginUrl = new URL("/login", request.url);
+      const loginUrl = new URL(PORTAL_PATHS.memberLogin, request.url);
       loginUrl.searchParams.set("redirect", pathname);
       return NextResponse.redirect(loginUrl);
     }
     if (session.role === "SUPER_ROOT_ADMIN") {
-      return NextResponse.redirect(new URL("/superrootadmin", request.url));
+      return NextResponse.redirect(new URL(PORTAL_PATHS.superRoot, request.url));
     }
   }
 
-  // 4. Protect /admin routes (except /adminlogin)
-  if (pathname.startsWith("/admin") && pathname !== "/adminlogin") {
+  // 6. Protect /admin routes (return 404 when unauthenticated so admin login URL is never disclosed)
+  if (pathname.startsWith("/admin")) {
     if (session && session.role === "SUPER_ROOT_ADMIN") {
-      return NextResponse.redirect(new URL("/superrootadmin", request.url));
+      return NextResponse.redirect(new URL(PORTAL_PATHS.superRoot, request.url));
     }
 
     if (!session || (session.role !== "ADMIN" && session.role !== "SUPER_ADMIN")) {
@@ -163,47 +238,21 @@ export async function proxy(request: NextRequest) {
             const response = NextResponse.redirect(request.nextUrl);
             response.cookies.set("sl_session", adminToken, {
               httpOnly: true,
-              secure: process.env.NODE_ENV === "production",
+              secure: isProd,
               sameSite: "lax",
               path: "/",
-              maxAge: 60 * 60 * 24 * 7,
+              maxAge: 60 * 60 * 12,
             });
             response.cookies.delete("sl_admin_session");
             response.cookies.delete("sl_impersonating");
             return response;
           }
         } catch {
-          // Token invalid, continue to redirect
+          // Token invalid, fall through to 404
         }
       }
 
-      const adminLoginUrl = new URL("/adminlogin", request.url);
-      return NextResponse.redirect(adminLoginUrl);
-    }
-  }
-
-  // 5. Prevent logged-in users from hitting /login or /register
-  if (pathname === "/login" || pathname === "/register") {
-    if (session) {
-      if (session.role === "SUPER_ROOT_ADMIN") {
-        return NextResponse.redirect(new URL("/superrootadmin", request.url));
-      }
-      if (session.role === "ADMIN" || session.role === "SUPER_ADMIN") {
-        return NextResponse.redirect(new URL("/admin", request.url));
-      }
-      return NextResponse.redirect(new URL("/member/dashboard", request.url));
-    }
-  }
-
-  // 6. Prevent logged-in admins from hitting /adminlogin (redirect directly to /admin or /superrootadmin)
-  if (pathname === "/adminlogin") {
-    if (session) {
-      if (session.role === "SUPER_ROOT_ADMIN") {
-        return NextResponse.redirect(new URL("/superrootadmin", request.url));
-      }
-      if (session.role === "ADMIN" || session.role === "SUPER_ADMIN") {
-        return NextResponse.redirect(new URL("/admin", request.url));
-      }
+      return notFoundResponse();
     }
   }
 
@@ -212,7 +261,6 @@ export async function proxy(request: NextRequest) {
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   response.headers.set("X-XSS-Protection", "1; mode=block");
-
   return response;
 }
 
@@ -220,14 +268,6 @@ export default proxy;
 
 export const config = {
   matcher: [
-    "/member/:path*",
-    "/admin/:path*",
-    "/superrootadmin/:path*",
-    "/superrootadmin",
-    "/superrootadminlogin",
-    "/login",
-    "/register",
-    "/adminlogin",
-    "/api/:path*",
+    "/((?!_next/static|_next/image|favicon\\.ico|icon\\.svg|logo-icon\\.png|.*\\.(?:png|jpg|jpeg|gif|webp|svg|ico|css|js|map|woff2?|ttf)$).*)",
   ],
 };

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 import { Mail, Lock, KeyRound, ArrowRight, AlertCircle, CheckCircle, ShieldCheck, ArrowLeft, User } from "lucide-react";
 
 export default function ForgotPasswordPage() {
@@ -115,7 +116,7 @@ export default function ForgotPasswordPage() {
 
       setSuccess(data.message || "Your password has been reset successfully! Redirecting to login...");
       setTimeout(() => {
-        router.push("/login");
+        router.push(PORTAL_PATHS.memberLogin);
       }, 2000);
     } catch (err: any) {
       setError(err.message || "Failed to reset password.");
@@ -302,7 +303,7 @@ export default function ForgotPasswordPage() {
 
           <div className="text-center pt-3 border-t border-slate-200 dark:border-[#1e293b] text-xs text-slate-600 dark:text-[#94a3b8]">
             Remember your password?{" "}
-            <Link href="/login" className="text-[#b8860b] dark:text-[#d4af37] font-bold hover:underline inline-flex items-center gap-1">
+            <Link href={PORTAL_PATHS.memberLogin} className="text-[#b8860b] dark:text-[#d4af37] font-bold hover:underline inline-flex items-center gap-1">
               <ArrowLeft size={12} /> Return to Sign In
             </Link>
           </div>

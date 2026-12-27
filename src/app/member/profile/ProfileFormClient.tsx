@@ -28,6 +28,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import { COUNTRIES, DEFAULT_COUNTRY, type Country } from "@/lib/countries";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 interface ProfileFormClientProps {
   user: {
@@ -116,7 +117,7 @@ export default function ProfileFormClient({ user: initialUser }: ProfileFormClie
   const appUrl = typeof window !== "undefined"
     ? (window.location.origin.includes("vercel.app") ? "https://seoralink.com" : window.location.origin)
     : (process.env.NEXT_PUBLIC_APP_URL?.includes("vercel.app") ? "https://seoralink.com" : (process.env.NEXT_PUBLIC_APP_URL || "https://seoralink.com"));
-  const referralLink = `${appUrl}/register?ref=${user.customId}`;
+  const referralLink = `${appUrl}${PORTAL_PATHS.memberRegister}?ref=${user.customId}`;
 
   const handleCopyLink = async () => {
     try {

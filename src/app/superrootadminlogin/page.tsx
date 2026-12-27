@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ShieldAlert, Lock, User, Eye, EyeOff, ArrowRight, ShieldCheck, Terminal } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export default function SuperRootAdminLoginPage() {
   const router = useRouter();
@@ -31,7 +32,7 @@ export default function SuperRootAdminLoginPage() {
         throw new Error(data.error || "Super Root Administrator authentication failed.");
       }
 
-      router.push(data.redirectTo || "/superrootadmin");
+      router.push(data.redirectTo || PORTAL_PATHS.superRoot);
       router.refresh();
     } catch (err: any) {
       setError(err.message || "Failed to authenticate Super Root credentials.");

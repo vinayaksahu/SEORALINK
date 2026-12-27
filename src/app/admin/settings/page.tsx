@@ -2,7 +2,7 @@ import React from "react";
 import Link from "next/link";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import SettingsFormClient from "./SettingsFormClient";
 import { Settings, Database, ArrowRight } from "lucide-react";
 import { getAllOtpSettings } from "@/lib/otp";
@@ -11,7 +11,7 @@ import { isRequireActiveSponsorEnabled } from "@/lib/referralPolicy";
 export default async function AdminSettingsPage() {
   const session = await getSession();
   if (!session || (session.role !== "ADMIN" && session.role !== "SUPER_ADMIN")) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const adminId = session.userId;

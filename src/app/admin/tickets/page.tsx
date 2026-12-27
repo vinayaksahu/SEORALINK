@@ -1,6 +1,6 @@
 import React from "react";
 import { getSession } from "@/lib/auth";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { AdminTicketsClient } from "./AdminTicketsClient";
 
@@ -12,7 +12,7 @@ export const metadata = {
 export default async function AdminTicketsPage() {
   const session = await getSession();
   if (!session || (session.role !== "ADMIN" && session.role !== "SUPER_ADMIN")) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const rawTickets = await db.supportTicket.findMany({

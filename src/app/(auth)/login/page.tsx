@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 import { Lock, User, ArrowRight, AlertCircle } from "lucide-react";
 
 export default function LoginPage() {
@@ -95,7 +96,7 @@ export default function LoginPage() {
                   Password
                 </label>
                 <Link
-                  href="/forgot-password"
+                  href={PORTAL_PATHS.memberForgot}
                   className="text-[11px] font-bold text-[#b8860b] dark:text-[#d4af37] hover:underline"
                 >
                   Forgot Password?
@@ -126,7 +127,7 @@ export default function LoginPage() {
 
           <div className="text-center pt-2 border-t border-slate-200 dark:border-[#1e293b] text-xs text-slate-600 dark:text-[#94a3b8]">
             Don't have a member account?{" "}
-            <Link href="/register" className="text-[#b8860b] dark:text-[#d4af37] font-bold hover:underline">
+            <Link href={PORTAL_PATHS.memberRegister} className="text-[#b8860b] dark:text-[#d4af37] font-bold hover:underline">
               Register here
             </Link>
           </div>

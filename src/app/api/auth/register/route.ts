@@ -33,6 +33,13 @@ export async function POST(req: Request) {
       );
     }
 
+    if (typeof fullName !== "string" || /[<>]/.test(fullName) || /(onerror|onload|javascript:|<script)/i.test(fullName)) {
+      return NextResponse.json(
+        { error: "Full name cannot contain HTML tags or script content." },
+        { status: 400 }
+      );
+    }
+
     // Validate unique username format & security rules
     const usernameCheck = validateUsernameFormat(username);
     if (!usernameCheck.valid) {

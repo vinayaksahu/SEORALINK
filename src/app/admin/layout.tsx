@@ -2,8 +2,9 @@ import React from "react";
 import Link from "next/link";
 import { getSession, isAdmin } from "@/lib/auth";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { Logo } from "@/components/Logo";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import {
   ShieldAlert,
@@ -32,7 +33,7 @@ export default async function AdminLayout({
 }) {
   const session = await getSession();
   if (!session || !isAdmin(session.role)) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const cookieStore = await cookies();
@@ -110,8 +111,8 @@ export default async function AdminLayout({
             <div className="text-xs text-slate-600 dark:text-[#94a3b8] hidden sm:block">
               Operator: <strong className="text-slate-900 dark:text-white">{session.fullName}</strong>
             </div>
-            <form action="/api/auth/logout?redirect=/adminlogin" method="POST" className="m-0 p-0 hidden sm:block">
-              <input type="hidden" name="redirect" value="/adminlogin" />
+            <form action={`/api/auth/logout?redirect=${PORTAL_PATHS.adminLogin}`} method="POST" className="m-0 p-0 hidden sm:block">
+              <input type="hidden" name="redirect" value={PORTAL_PATHS.adminLogin} />
               <button
                 type="submit"
                 title="Sign Out Admin"

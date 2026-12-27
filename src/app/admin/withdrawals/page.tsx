@@ -1,7 +1,7 @@
 import React from "react";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import WithdrawalsTableClient from "./WithdrawalsTableClient";
 import { ArrowUpRight } from "lucide-react";
 
@@ -11,7 +11,7 @@ export const revalidate = 0;
 export default async function AdminWithdrawalsPage() {
   const session = await getSession();
   if (!session || (session.role !== "ADMIN" && session.role !== "SUPER_ADMIN")) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const rawWithdrawals = await db.withdrawalRequest.findMany({

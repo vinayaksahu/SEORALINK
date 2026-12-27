@@ -5,10 +5,11 @@ import { redirect } from "next/navigation";
 import { TIER_NAMES } from "@/lib/constants";
 import { Users, UserCheck, ArrowUpRight, ShieldAlert } from "lucide-react";
 import { isUserSystemExited } from "@/lib/userStatus";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export default async function MemberTeamPage() {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session) redirect(PORTAL_PATHS.memberLogin);
 
   const [isSystemExited, user] = await Promise.all([
     isUserSystemExited(session.userId),
@@ -31,7 +32,7 @@ export default async function MemberTeamPage() {
     }),
   ]);
 
-  if (!user) redirect("/login");
+  if (!user) redirect(PORTAL_PATHS.memberLogin);
 
   const activeDirectsCount = user.directs.filter((d) => d.status === "ACTIVE").length;
 

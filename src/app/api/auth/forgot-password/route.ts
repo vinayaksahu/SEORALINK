@@ -1,17 +1,51 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { hashPassword } from "@/lib/auth";
+import { hashPassword, parseCsvEnv } from "@/lib/auth";
 import { validateAndConsumeOtp } from "@/lib/otp";
 import { getClientIp, checkRateLimitAsync, rateLimitResponse } from "@/lib/rateLimit";
+import { recordActivity, parseDeviceAndGeo } from "@/lib/auditLogger";
+import { sendNotificationEmail } from "@/lib/mail";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
+
+function hasMatchingRefererPath(req: Request, expectedPath: string): boolean {
+  const referer = req.headers.get("referer");
+  if (!referer) return false;
+  try {
+    const refUrl = new URL(referer);
+    const reqHost = req.headers.get("host");
+    if (reqHost && refUrl.host !== reqHost) return false;
+    return refUrl.pathname === expectedPath;
+  } catch {
+    return false;
+  }
+}
 
 export async function POST(req: Request) {
   try {
     const clientIp = getClientIp(req);
+    const geo = parseDeviceAndGeo(req);
 
-    // IP rate limit: max 5 reset attempts per 5 minutes
-    const ipLimit = await checkRateLimitAsync(`forgot:ip:${clientIp}`, {
-      maxRequests: 5,
-      windowSeconds: 300,
+    // Block known attacker IPs
+    const envBlocked = parseCsvEnv(process.env.BLOCKED_IPS);
+    const dbBlockedCfg = await db.systemConfig
+      .findUnique({ where: { key: "SECURITY_BLOCKED_IPS" }, select: { value: true } })
+      .catch(() => null);
+    if (envBlocked.includes(clientIp) || parseCsvEnv(dbBlockedCfg?.value).includes(clientIp)) {
+      return NextResponse.json({ error: "Access denied from this network." }, { status: 403 });
+    }
+
+    const body = await req.json();
+    const { identifier, email, otpCode, newPassword, portal } = body;
+    const isAdminReset = portal === "admin";
+
+    if (isAdminReset && !hasMatchingRefererPath(req, PORTAL_PATHS.adminForgot)) {
+      return NextResponse.json({ error: "Not Found" }, { status: 404 });
+    }
+
+    // IP rate limit: stricter for admin resets
+    const ipLimit = await checkRateLimitAsync(`forgot:${isAdminReset ? "admin:" : ""}ip:${clientIp}`, {
+      maxRequests: isAdminReset ? 3 : 5,
+      windowSeconds: isAdminReset ? 900 : 300,
     });
     if (!ipLimit.success) {
       return rateLimitResponse(
@@ -20,17 +54,15 @@ export async function POST(req: Request) {
       );
     }
 
-    const { identifier, email, otpCode, newPassword } = await req.json();
-
-    const cleanIdentifier = identifier ? identifier.trim() : "";
+    const cleanIdentifier = typeof identifier === "string" ? identifier.trim() : "";
     if (!cleanIdentifier) {
       return NextResponse.json(
-        { error: "Member ID or Username is required to identify your account" },
+        { error: isAdminReset ? "Admin ID is required." : "Member ID or Username is required to identify your account" },
         { status: 400 }
       );
     }
 
-    const cleanEmail = email ? email.toLowerCase().trim() : "";
+    const cleanEmail = typeof email === "string" ? email.toLowerCase().trim() : "";
     if (!cleanEmail || !cleanEmail.includes("@")) {
       return NextResponse.json(
         { error: "A valid email address is required" },
@@ -38,10 +70,13 @@ export async function POST(req: Request) {
       );
     }
 
-    // Account + Email rate limit: max 3 reset attempts per 5 minutes
-    const emailLimit = await checkRateLimitAsync(`forgot:acc:${cleanIdentifier.toLowerCase()}:${cleanEmail}`, {
+    // Account + Email rate limit (cross-IP for admin)
+    const accLimitKey = isAdminReset
+      ? `forgot:admin:acc:${cleanIdentifier.toLowerCase()}`
+      : `forgot:acc:${cleanIdentifier.toLowerCase()}:${cleanEmail}`;
+    const emailLimit = await checkRateLimitAsync(accLimitKey, {
       maxRequests: 3,
-      windowSeconds: 300,
+      windowSeconds: isAdminReset ? 900 : 300,
     });
     if (!emailLimit.success) {
       return rateLimitResponse(
@@ -50,71 +85,141 @@ export async function POST(req: Request) {
       );
     }
 
-    if (!newPassword || typeof newPassword !== "string" || newPassword.length < 8) {
+    const minLen = isAdminReset ? 10 : 8;
+    if (!newPassword || typeof newPassword !== "string" || newPassword.length < minLen) {
       return NextResponse.json(
-        { error: "New password must be at least 8 characters long for account security" },
+        { error: `New password must be at least ${minLen} characters long for account security` },
         { status: 400 }
       );
     }
 
-    const hasLetter = /[a-zA-Z]/.test(newPassword);
-    const hasDigit = /[0-9]/.test(newPassword);
-    if (!hasLetter || !hasDigit) {
+    if (!/[a-zA-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
       return NextResponse.json(
         { error: "New password must contain both letters and numbers for account security" },
         { status: 400 }
       );
     }
 
-    // 1. Verify exact user account exists matching BOTH Member ID/Username AND Email
-    const user = await db.user.findFirst({
-      where: {
-        email: { equals: cleanEmail, mode: "insensitive" },
-        OR: [
-          { customId: { equals: cleanIdentifier, mode: "insensitive" } },
-          { username: { equals: cleanIdentifier.toLowerCase(), mode: "insensitive" } },
-        ],
-      },
-      select: { id: true, customId: true, username: true, email: true, fullName: true },
-    });
+    // Role isolation:
+    // - SUPER_ROOT_ADMIN can NEVER be reset via email forgot-password!
+    // - Admin reset ONLY matches active ADMIN / SUPER_ADMIN accounts
+    // - Member reset ONLY matches USER accounts
+    const user = isAdminReset
+      ? await db.user.findFirst({
+          where: {
+            email: { equals: cleanEmail, mode: "insensitive" },
+            customId: { equals: cleanIdentifier, mode: "insensitive" },
+            role: { in: ["ADMIN", "SUPER_ADMIN"] },
+            status: "ACTIVE",
+          },
+          select: { id: true, customId: true, username: true, email: true, fullName: true, role: true, adminId: true },
+        })
+      : await db.user.findFirst({
+          where: {
+            email: { equals: cleanEmail, mode: "insensitive" },
+            role: "USER",
+            OR: [
+              { customId: { equals: cleanIdentifier, mode: "insensitive" } },
+              { username: { equals: cleanIdentifier.toLowerCase(), mode: "insensitive" } },
+            ],
+          },
+          select: { id: true, customId: true, username: true, email: true, fullName: true, role: true, adminId: true },
+        });
 
     if (!user) {
+      if (isAdminReset) {
+        await recordActivity({
+          req,
+          customId: cleanIdentifier.slice(0, 64),
+          role: "ADMIN",
+          action: "ADMIN_PASSWORD_RESET_FAILED",
+          category: "SECURITY",
+          details: { reason: "Account not matched", email: cleanEmail },
+        });
+        return NextResponse.json(
+          { error: "Invalid verification code or administrator details." },
+          { status: 400 }
+        );
+      }
       return NextResponse.json(
         { error: "No account found matching both this Member ID/Username and email address" },
         { status: 404 }
       );
     }
 
-    // 2. Validate and consume OTP (if enabled in Admin Settings)
+    // Admin password reset ALWAYS requires Email OTP regardless of toggle settings
     const otpValidation = await validateAndConsumeOtp({
       email: cleanEmail,
       code: otpCode,
       purpose: "FORGOT_PASSWORD",
+      adminId: isAdminReset ? user.id : user.adminId,
+      forceRequire: isAdminReset,
     });
 
     if (!otpValidation.success) {
+      if (isAdminReset) {
+        await recordActivity({
+          req,
+          userId: user.id,
+          customId: user.customId,
+          fullName: user.fullName,
+          role: user.role,
+          adminId: user.id,
+          action: "ADMIN_PASSWORD_RESET_FAILED",
+          category: "SECURITY",
+          details: { reason: "Invalid OTP" },
+        });
+      }
       return NextResponse.json(
-        { error: otpValidation.error || "Invalid or expired password reset verification code." },
+        { error: isAdminReset ? "Invalid verification code or administrator details." : (otpValidation.error || "Invalid or expired password reset verification code.") },
         { status: 400 }
       );
     }
 
-    // 3. Hash new password and update ONLY the targeted user record
+    // Update passwordHash (also immediately revokes all existing JWTs via pwv mismatch!)
     const passwordHash = await hashPassword(newPassword);
-
     await db.user.update({
       where: { id: user.id },
       data: { passwordHash },
     });
 
+    if (isAdminReset) {
+      await recordActivity({
+        req,
+        userId: user.id,
+        customId: user.customId,
+        fullName: user.fullName,
+        role: user.role,
+        adminId: user.id,
+        action: "ADMIN_PASSWORD_RESET_SELF",
+        category: "SECURITY",
+        details: { sessionsInvalidated: true },
+      });
+
+      const alertTo = process.env.SECURITY_ALERT_EMAIL?.trim() || user.email;
+      void sendNotificationEmail({
+        to: alertTo,
+        subject: `[SEORALINK SECURITY] Admin Password Reset for ${user.customId}`,
+        title: "Administrator Password Changed",
+        message:
+          `Password for admin account <strong>${user.customId}</strong> was just reset via Email OTP.<br>` +
+          `Time (UTC): ${new Date().toISOString()}<br>` +
+          `IP: ${geo.ipAddress} (${geo.country})<br>` +
+          `Device: ${geo.os} / ${geo.browser}<br><br>` +
+          `All prior sessions have been invalidated. If this was not you, contact Super Root immediately.`,
+      }).catch(() => {});
+    }
+
     return NextResponse.json({
       success: true,
-      message: `Password for ${user.customId}${user.username ? ` (@${user.username})` : ""} has been reset successfully! You may now sign in with your new password.`,
+      message: isAdminReset
+        ? `Password for Admin ${user.customId} has been reset successfully! All old sessions have been signed out.`
+        : `Password for ${user.customId}${user.username ? ` (@${user.username})` : ""} has been reset successfully! You may now sign in with your new password.`,
     });
   } catch (error: any) {
     console.error("[Forgot Password Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to reset password" },
+      { error: "Failed to reset password" },
       { status: 500 }
     );
   }

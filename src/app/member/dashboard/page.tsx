@@ -10,6 +10,7 @@ import { isRequireActiveSponsorEnabled } from "@/lib/referralPolicy";
 import { getBranchSystemConfig } from "@/lib/adminBranchConfig";
 import { MemberNoticeTicker } from "@/components/MemberNoticeTicker";
 import { MemberLoginPopup } from "@/components/MemberLoginPopup";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 import {
   Wallet,
   ArrowUpRight,
@@ -26,7 +27,7 @@ import {
 
 export default async function MemberDashboardPage() {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session) redirect(PORTAL_PATHS.memberLogin);
 
   // Fetch user data, rank withdrawal status, and sponsor policy concurrently in parallel
   const [user, existingRankWithdrawal, requireActiveSponsor] = await Promise.all([
@@ -54,7 +55,7 @@ export default async function MemberDashboardPage() {
     isRequireActiveSponsorEnabled(),
   ]);
 
-  if (!user) redirect("/login");
+  if (!user) redirect(PORTAL_PATHS.memberLogin);
 
   // Fetch notice ticker & pop announcement configs concurrently
   const [
@@ -92,7 +93,7 @@ export default async function MemberDashboardPage() {
 
   const rawAppUrl = process.env.NEXT_PUBLIC_APP_URL || "https://seoralink.com";
   const appUrl = (rawAppUrl.includes("vercel.app") || !rawAppUrl) ? "https://seoralink.com" : rawAppUrl.replace(/\/$/, "");
-  const referralLink = `${appUrl}/register?ref=${user.customId}`;
+  const referralLink = `${appUrl}${PORTAL_PATHS.memberRegister}?ref=${user.customId}`;
 
   return (
     <div className="space-y-8">

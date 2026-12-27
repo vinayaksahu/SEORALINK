@@ -1,7 +1,7 @@
 import React from "react";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import DepositsTableClient from "./DepositsTableClient";
 import { Wallet } from "lucide-react";
 import { serializeBlockchainData } from "@/lib/blockchain/config";
@@ -12,7 +12,7 @@ export const revalidate = 0;
 export default async function AdminDepositsPage() {
   const session = await getSession();
   if (!session || (session.role !== "ADMIN" && session.role !== "SUPER_ADMIN" && session.role !== "SUPER_ROOT_ADMIN")) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const where: any = {};

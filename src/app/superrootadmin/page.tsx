@@ -48,6 +48,7 @@ import {
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { SurveillanceLogsView } from "@/components/SurveillanceLogsView";
 import { SuperRootCryptoDepositsView } from "@/components/SuperRootCryptoDepositsView";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 interface AdminItem {
   id: string;
@@ -192,7 +193,7 @@ export default function SuperRootAdminPage() {
       ]);
 
       if (statsRes.status === 403 || adminsRes.status === 403) {
-        router.push("/superrootadminlogin");
+        router.push(PORTAL_PATHS.superRootLogin);
         return;
       }
 
@@ -337,7 +338,7 @@ export default function SuperRootAdminPage() {
   const handleLogout = async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-      router.push("/superrootadminlogin");
+      router.push(PORTAL_PATHS.superRootLogin);
     } catch (err) {
       console.error(err);
     }

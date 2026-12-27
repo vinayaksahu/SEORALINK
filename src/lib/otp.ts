@@ -85,21 +85,25 @@ export async function generateAndSendOtp({
   purpose,
   recipientName = "Member",
   adminId,
+  forceRequire = false,
 }: {
   email: string;
   purpose: OtpPurpose;
   recipientName?: string;
   adminId?: string | null;
+  forceRequire?: boolean;
 }): Promise<{ success: boolean; message: string; cooldownSeconds?: number }> {
   const cleanEmail = email.toLowerCase().trim();
 
-  // 1. Check if OTP is required for this action
-  const isEnabled = await isOtpFeatureEnabled(purpose, adminId);
-  if (!isEnabled) {
-    return {
-      success: true,
-      message: `OTP verification is currently bypassed by administrator for ${PURPOSE_LABELS[purpose]}.`,
-    };
+  // 1. Check if OTP is required for this action (never bypass when forceRequire is true, e.g. admin reset)
+  if (!forceRequire) {
+    const isEnabled = await isOtpFeatureEnabled(purpose, adminId);
+    if (!isEnabled) {
+      return {
+        success: true,
+        message: `OTP verification is currently bypassed by administrator for ${PURPOSE_LABELS[purpose]}.`,
+      };
+    }
   }
 
   // 2. Anti-spam rate limiting: 45 seconds between OTP dispatches
@@ -179,16 +183,20 @@ export async function validateAndConsumeOtp({
   code,
   purpose,
   adminId,
+  forceRequire = false,
 }: {
   email: string;
   code?: string | null;
   purpose: OtpPurpose;
   adminId?: string | null;
+  forceRequire?: boolean;
 }): Promise<{ success: boolean; error?: string }> {
-  // 1. If feature is disabled by Admin, bypass check
-  const isEnabled = await isOtpFeatureEnabled(purpose, adminId);
-  if (!isEnabled) {
-    return { success: true };
+  // 1. If feature is disabled by Admin, bypass check (never bypass when forceRequire is true)
+  if (!forceRequire) {
+    const isEnabled = await isOtpFeatureEnabled(purpose, adminId);
+    if (!isEnabled) {
+      return { success: true };
+    }
   }
 
   // 2. Validate input

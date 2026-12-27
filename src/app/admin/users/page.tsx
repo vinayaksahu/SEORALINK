@@ -2,7 +2,7 @@ import React from "react";
 import Link from "next/link";
 import { getSession, isAdmin } from "@/lib/auth";
 import { db, withDbRetry } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { TIER_NAMES, TIER_VALUES } from "@/lib/constants";
 import { Users, Search, Zap } from "lucide-react";
 import UsersTableClient from "./UsersTableClient";
@@ -14,7 +14,7 @@ export default async function AdminUsersPage({
 }) {
   const session = await getSession();
   if (!session || !isAdmin(session.role)) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const { q } = await searchParams;

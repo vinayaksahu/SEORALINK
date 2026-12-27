@@ -4,16 +4,17 @@ import { db } from "@/lib/db";
 import { redirect } from "next/navigation";
 import WithdrawFormClient from "./WithdrawFormClient";
 import { ArrowUpRight, Clock, CheckCircle2, XCircle } from "lucide-react";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export default async function MemberWithdrawPage() {
   const session = await getSession();
-  if (!session) redirect("/login");
+  if (!session) redirect(PORTAL_PATHS.memberLogin);
 
   const user = await db.user.findUnique({
     where: { id: session.userId },
   });
 
-  if (!user) redirect("/login");
+  if (!user) redirect(PORTAL_PATHS.memberLogin);
 
   const withdrawals = await db.withdrawalRequest.findMany({
     where: { userId: session.userId },

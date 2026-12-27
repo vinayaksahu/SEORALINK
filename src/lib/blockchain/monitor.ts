@@ -42,11 +42,13 @@ export function topicToAddress(topic: string): string {
 export async function verifyOnChainTxHash(
   txHash: string,
   expectedRecipient?: string,
-  minAmount = 0.01
+  minAmount = 0.01,
+  options?: { minTimestampSec?: number; maxAgeSeconds?: number }
 ): Promise<{
   valid: boolean;
   error?: string;
   blockNumber?: bigint;
+  blockTimestamp?: number;
   confirmations?: number;
   fromAddress?: string;
   toAddress?: string;
@@ -120,9 +122,33 @@ export async function verifyOnChainTxHash(
     };
   }
 
+  // Prevent historical TxHash replay attacks by enforcing block timestamp freshness when requested
+  let blockTimestamp: number | undefined;
+  if (options?.minTimestampSec || options?.maxAgeSeconds) {
+    const blockInfo = await callBscRpc("eth_getBlockByNumber", [receipt.blockNumber, false]);
+    if (!blockInfo?.timestamp) {
+      return { valid: false, error: "Unable to verify transaction timestamp on BSC." };
+    }
+    blockTimestamp = Number(BigInt(blockInfo.timestamp));
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (options.minTimestampSec && blockTimestamp < options.minTimestampSec) {
+      return {
+        valid: false,
+        error: "This transaction occurred before your account existed and cannot be claimed.",
+      };
+    }
+    if (options.maxAgeSeconds && nowSec - blockTimestamp > options.maxAgeSeconds) {
+      return {
+        valid: false,
+        error: "This transaction is too old to be auto-credited. Please submit a recent transfer or contact support.",
+      };
+    }
+  }
+
   return {
     valid: true,
     blockNumber: txBlock,
+    blockTimestamp,
     confirmations,
     fromAddress: matchingTransfer.from,
     toAddress: matchingTransfer.to,

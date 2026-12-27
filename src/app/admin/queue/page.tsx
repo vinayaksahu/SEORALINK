@@ -1,7 +1,7 @@
 import React from "react";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { TIER_NAMES, TIER_VALUES } from "@/lib/constants";
 import QueueAdminClient from "./QueueAdminClient";
 import { GitCommit } from "lucide-react";
@@ -9,7 +9,7 @@ import { GitCommit } from "lucide-react";
 export default async function AdminQueuePage() {
   const session = await getSession();
   if (!session || (session.role !== "ADMIN" && session.role !== "SUPER_ADMIN")) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   // Aggregate stats per tier

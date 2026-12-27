@@ -3,6 +3,7 @@ import { getSession } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { SupportTicketsClient } from "./SupportTicketsClient";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export const metadata = {
   title: "Support Tickets | SEORALINK",
@@ -12,7 +13,7 @@ export const metadata = {
 export default async function MemberSupportPage() {
   const session = await getSession();
   if (!session) {
-    redirect("/login");
+    redirect(PORTAL_PATHS.memberLogin);
   }
 
   const rawTickets = await db.supportTicket.findMany({

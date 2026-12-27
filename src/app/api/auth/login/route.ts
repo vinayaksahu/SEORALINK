@@ -5,6 +5,20 @@ import { cookies } from "next/headers";
 import { getClientIp, checkRateLimitAsync, rateLimitResponse } from "@/lib/rateLimit";
 import { recordLoginSession, recordActivity, parseDeviceAndGeo } from "@/lib/auditLogger";
 import { sendNotificationEmail } from "@/lib/mail";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
+
+function hasMatchingRefererPath(req: Request, expectedPath: string): boolean {
+  const referer = req.headers.get("referer");
+  if (!referer) return false;
+  try {
+    const refUrl = new URL(referer);
+    const reqHost = req.headers.get("host");
+    if (reqHost && refUrl.host !== reqHost) return false;
+    return refUrl.pathname === expectedPath;
+  } catch {
+    return false;
+  }
+}
 
 function notifySuperRootSecurityEvent(params: {
   event: "LOGIN_SUCCESS" | "LOGIN_FAILED" | "LOGIN_BLOCKED";
@@ -93,6 +107,10 @@ export async function POST(req: Request) {
 
     // Optional strict IP / country allowlist for Super Root portal logins
     if (portal === "super_root") {
+      // Block direct API brute-forcing that bypassed the secret Super Root login URL
+      if (!hasMatchingRefererPath(req, PORTAL_PATHS.superRootLogin)) {
+        return NextResponse.json({ error: "Not Found" }, { status: 404 });
+      }
       const allowedIps = parseCsvEnv(process.env.SUPERROOT_ALLOWED_IPS);
       if (allowedIps.length > 0 && !allowedIps.includes(clientIp)) {
         await recordLoginSession({
@@ -150,6 +168,9 @@ export async function POST(req: Request) {
 
     // Disallow email login on member portal since multiple accounts can share the same email
     const isMemberPortal = portal !== "super_root" && portal !== "admin" && !requireAdmin;
+    if ((portal === "admin" || requireAdmin) && !hasMatchingRefererPath(req, PORTAL_PATHS.adminLogin)) {
+      return NextResponse.json({ error: "Not Found" }, { status: 404 });
+    }
     if (isMemberPortal && trimmed.includes("@")) {
       return NextResponse.json(
         {
@@ -411,7 +432,7 @@ export async function POST(req: Request) {
     // Determine redirect
     let redirectTo = "/member/dashboard";
     if (isSuperRoot) {
-      redirectTo = "/superrootadmin";
+      redirectTo = PORTAL_PATHS.superRoot;
     } else if (isAdmin) {
       redirectTo = "/admin";
     }

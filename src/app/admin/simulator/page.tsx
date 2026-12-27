@@ -1,7 +1,7 @@
 import React from "react";
 import { getSession, isAdmin } from "@/lib/auth";
 import { db, withDbRetry } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import SimulatorClient from "./SimulatorClient";
 import { Bot, Sparkles, ShieldAlert } from "lucide-react";
 
@@ -12,7 +12,7 @@ export default async function AdminSimulatorPage({
 }) {
   const session = await getSession();
   if (!session || !isAdmin(session.role)) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const { target } = await searchParams;

@@ -6,6 +6,7 @@ import ProfileFormClient from "./ProfileFormClient";
 import { UserCheck } from "lucide-react";
 import { isUserSystemExited } from "@/lib/userStatus";
 import { isRequireActiveSponsorEnabled } from "@/lib/referralPolicy";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -13,7 +14,7 @@ export const revalidate = 0;
 export default async function MemberProfilePage() {
   const session = await getSession();
   if (!session) {
-    redirect("/login");
+    redirect(PORTAL_PATHS.memberLogin);
   }
 
   const user = await db.user.findUnique({
@@ -30,7 +31,7 @@ export default async function MemberProfilePage() {
   });
 
   if (!user) {
-    redirect("/login");
+    redirect(PORTAL_PATHS.memberLogin);
   }
 
   const isSystemExited = await isUserSystemExited(user.id);

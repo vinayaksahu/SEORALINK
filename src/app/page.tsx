@@ -6,6 +6,7 @@ import { TIER_NAMES, TIER_VALUES, REQUIRED_DIRECTS, CUMULATIVE_REWARDS } from "@
 import { ArrowRight, ShieldCheck, Zap, Users, Trophy, ChevronRight, CheckCircle2 } from "lucide-react";
 import { LandingMobileNav } from "@/components/LandingMobileNav";
 import { LanguageSelector } from "@/components/LanguageSelector";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export default function HomePage() {
   return (
@@ -30,13 +31,13 @@ export default function HomePage() {
               <LanguageSelector variant="compact" />
               <ThemeToggle variant="segmented" size="xs" />
               <Link
-                href="/login"
+                href={PORTAL_PATHS.memberLogin}
                 className="px-4 py-2 text-xs font-bold text-slate-800 dark:text-white hover:text-[#d4af37] transition-colors border border-transparent hover:border-[#d4af37]/30 rounded-lg"
               >
                 Sign In
               </Link>
               <Link
-                href="/register"
+                href={PORTAL_PATHS.memberRegister}
                 className="btn-primary px-5 py-2 text-xs font-bold flex items-center gap-1.5"
               >
                 Register <ArrowRight size={14} />
@@ -106,13 +107,13 @@ export default function HomePage() {
             {/* CTAs */}
             <div className="pt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
               <Link
-                href="/register"
+                href={PORTAL_PATHS.memberRegister}
                 className="btn-primary px-8 py-4 text-sm font-extrabold flex items-center gap-2 w-full sm:w-auto justify-center"
               >
                 Join Global Network <ChevronRight size={18} />
               </Link>
               <Link
-                href="/login"
+                href={PORTAL_PATHS.memberLogin}
                 className="btn-secondary px-8 py-4 text-sm font-bold w-full sm:w-auto justify-center text-center"
               >
                 Member Portal Access

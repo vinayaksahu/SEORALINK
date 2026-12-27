@@ -78,7 +78,8 @@ SEORALINK/
 ### 4. Strict Dual-Wallet Ledger Accounting
 - **Fund Wallet (undBalance)**: Used exclusively for deposits and account activations.
 - **Income Wallet (incomeBalance)**: Receives all queue payouts, referral commissions, and mentorship rewards; used for withdrawals.
-- Every financial mutation writes an immutable LedgerEntry with strict idempotency via unique eferenceKey.
+- Every financial mutation writes an immutable LedgerEntry with strict idempotency via unique 
+eferenceKey.
 
 ---
 
@@ -119,17 +120,16 @@ npm run dev
 
 Visit:
 - **Landing Page**: http://localhost:3000
-- **Member Portal**: http://localhost:3000/login
-- **Admin Console**: http://localhost:3000/adminlogin
+- Member / Admin / Super Root portals use non-guessable paths configured in `src/lib/portalPaths.ts` (overridable via `NEXT_PUBLIC_*_PATH` env vars). Legacy `/login`, `/register`, `/forgot-password`, `/adminlogin`, `/superrootadminlogin`, and `/superrootadmin` return `404`.
 
 ---
 
-## 🔑 Default Seed Credentials
+## 🔑 Seed Credentials
 
-| Role | Identifier | Email | Password |
-| :--- | :--- | :--- | :--- |
-| **Super Admin** | SL000001 | dmin@seoralink.com | Admin@123456 |
-| **Genesis Node** | SL100000 | genesis@seoralink.com | Genesis@123456 |
+Never commit passwords. Set these environment variables before running `scripts/seed.ts`:
+- `SEED_SUPERROOT_PASSWORD` (min 12 chars)
+- `SEED_ADMIN_PASSWORD` (min 12 chars)
+- `SEED_GENESIS_PASSWORD` (min 12 chars)
 
 ---
 

@@ -1,14 +1,14 @@
 import React from "react";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import BackupClient from "./BackupClient";
 import { Database, ShieldCheck } from "lucide-react";
 
 export default async function AdminBackupPage() {
   const session = await getSession();
   if (!session || (session.role !== "ADMIN" && session.role !== "SUPER_ADMIN")) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const branchUserFilter = {

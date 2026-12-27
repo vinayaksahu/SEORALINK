@@ -2,7 +2,7 @@ import React from "react";
 import Link from "next/link";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import {
   Users,
   Wallet,
@@ -17,7 +17,7 @@ import {
 export default async function AdminOverviewPage() {
   const session = await getSession();
   if (!session || (session.role !== "ADMIN" && session.role !== "SUPER_ADMIN")) {
-    redirect("/adminlogin");
+    notFound();
   }
 
   const adminId = session.userId;

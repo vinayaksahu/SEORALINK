@@ -24,6 +24,7 @@ import {
 import { MemberMobileNav } from "@/components/MemberMobileNav";
 import { LanguageSelector } from "@/components/LanguageSelector";
 import { TIER_VALUES } from "@/lib/constants";
+import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 export default async function MemberLayout({
   children,
@@ -32,7 +33,7 @@ export default async function MemberLayout({
 }) {
   const session = await getSession();
   if (!session) {
-    redirect("/login");
+    redirect(PORTAL_PATHS.memberLogin);
   }
 
   // Parallel fetch: user data and rank withdrawal status concurrently
@@ -66,7 +67,7 @@ export default async function MemberLayout({
   ]);
 
   if (!user) {
-    redirect("/login");
+    redirect(PORTAL_PATHS.memberLogin);
   }
 
   const hasWithdrawnRankPool = Boolean(existingRankWithdrawal);
