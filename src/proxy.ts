@@ -71,8 +71,9 @@ export async function proxy(request: NextRequest) {
   const isSuperRootPanel =
     pathname === PORTAL_PATHS.superRoot || pathname.startsWith(`${PORTAL_PATHS.superRoot}/`);
   const isSuperRootLogin = pathname === PORTAL_PATHS.superRootLogin;
+  const isSuperRootForgot = pathname === PORTAL_PATHS.superRootForgot;
   const isSuperRootSurface =
-    isSuperRootPanel || isSuperRootLogin || pathname.startsWith("/api/superadmin");
+    isSuperRootPanel || isSuperRootLogin || isSuperRootForgot || pathname.startsWith("/api/superadmin");
 
   if (isSuperRootSurface) {
     const allowedIps = parseCsv(process.env.SUPERROOT_ALLOWED_IPS);
@@ -142,13 +143,22 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // 1. Secret Super Root Login Portal
+  // 1. Secret Super Root Login & Forgot Password Portals
   if (isSuperRootLogin) {
     if (session && session.role === "SUPER_ROOT_ADMIN") {
       return NextResponse.redirect(new URL(PORTAL_PATHS.superRoot, request.url));
     }
     const rewriteUrl = request.nextUrl.clone();
     rewriteUrl.pathname = "/superrootadminlogin";
+    return applySecurityHeaders(NextResponse.rewrite(rewriteUrl));
+  }
+
+  if (isSuperRootForgot) {
+    if (session && session.role === "SUPER_ROOT_ADMIN") {
+      return NextResponse.redirect(new URL(PORTAL_PATHS.superRoot, request.url));
+    }
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = "/superrootadmin-forgot-password";
     return applySecurityHeaders(NextResponse.rewrite(rewriteUrl));
   }
 

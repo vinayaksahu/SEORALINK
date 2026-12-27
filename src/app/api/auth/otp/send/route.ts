@@ -46,22 +46,25 @@ export async function POST(req: Request) {
       fullName?: string;
       username?: string;
       identifier?: string;
-      portal?: "admin" | "member";
+      portal?: "admin" | "super_root" | "member";
     };
     const isAdminReset = purpose === "FORGOT_PASSWORD" && portal === "admin";
+    const isSuperRootReset = purpose === "FORGOT_PASSWORD" && portal === "super_root";
 
-    if (isAdminReset) {
-      if (!hasMatchingRefererPath(req, PORTAL_PATHS.adminForgot)) {
+    if (isAdminReset || isSuperRootReset) {
+      const expectedPath = isSuperRootReset ? PORTAL_PATHS.superRootForgot : PORTAL_PATHS.adminForgot;
+      if (!hasMatchingRefererPath(req, expectedPath)) {
         return NextResponse.json({ error: "Not Found" }, { status: 404 });
       }
-      const adminResetGlobal = await checkRateLimitAsync(`otp:admin_reset:${clientIp}`, {
+      const rateKey = isSuperRootReset ? `otp:super_root_reset:${clientIp}` : `otp:admin_reset:${clientIp}`;
+      const privResetLimit = await checkRateLimitAsync(rateKey, {
         maxRequests: 3,
         windowSeconds: 900,
       });
-      if (!adminResetGlobal.success) {
+      if (!privResetLimit.success) {
         return rateLimitResponse(
-          adminResetGlobal.resetInSeconds,
-          `Too many admin recovery requests. Please wait ${Math.ceil(adminResetGlobal.resetInSeconds / 60)} minutes.`
+          privResetLimit.resetInSeconds,
+          `Too many recovery requests. Please wait ${Math.ceil(privResetLimit.resetInSeconds / 60)} minutes.`
         );
       }
     }
@@ -134,8 +137,8 @@ export async function POST(req: Request) {
       }
     }
 
-    // Check if feature is enabled for this branch (admin password reset ALWAYS requires OTP)
-    if (!isAdminReset) {
+    // Check if feature is enabled for this branch (admin & super_root password reset ALWAYS require OTP)
+    if (!isAdminReset && !isSuperRootReset) {
       const isEnabled = await isOtpFeatureEnabled(purpose, resolvedAdminId);
       if (!isEnabled) {
         return NextResponse.json({
@@ -185,6 +188,58 @@ export async function POST(req: Request) {
           { error: isAdminReset ? "Admin ID is required." : "Member ID or Username is required to identify which account password to reset." },
           { status: 400 }
         );
+      }
+
+      if (isSuperRootReset) {
+        const srLower = cleanIdentifier.toLowerCase();
+        const isValidSrAlias = srLower === "superroot" || srLower === "superrootadmin" || srLower === "superroot@seoralink.com";
+        const srAccount = await db.user.findFirst({
+          where: {
+            email: { equals: targetEmail, mode: "insensitive" },
+            role: "SUPER_ROOT_ADMIN",
+            status: "ACTIVE",
+            ...(isValidSrAlias ? {} : { customId: { equals: cleanIdentifier, mode: "insensitive" } }),
+          },
+          select: { id: true, fullName: true, customId: true, role: true },
+        });
+
+        if (!srAccount) {
+          await recordActivity({
+            req,
+            customId: cleanIdentifier.slice(0, 64),
+            role: "SUPER_ROOT_ADMIN",
+            action: "SUPER_ROOT_RESET_OTP_UNMATCHED",
+            category: "SECURITY",
+            details: { email: targetEmail },
+          });
+          return NextResponse.json({
+            success: true,
+            message: "If the Super Root ID and email match an active account, a 6-digit recovery code has been sent.",
+          });
+        }
+
+        const srOtpResult = await generateAndSendOtp({
+          email: targetEmail,
+          purpose: "FORGOT_PASSWORD",
+          recipientName: `${srAccount.fullName} (${srAccount.customId})`,
+          forceRequire: true,
+        });
+
+        await recordActivity({
+          req,
+          userId: srAccount.id,
+          customId: srAccount.customId,
+          fullName: srAccount.fullName,
+          role: srAccount.role,
+          action: "SUPER_ROOT_RESET_OTP_SENT",
+          category: "SECURITY",
+          details: { sent: srOtpResult.success },
+        });
+
+        return NextResponse.json({
+          success: true,
+          message: "If the Super Root ID and email match an active account, a 6-digit recovery code has been sent.",
+        });
       }
 
       if (isAdminReset) {

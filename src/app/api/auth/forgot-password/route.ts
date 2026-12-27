@@ -37,15 +37,20 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { identifier, email, otpCode, newPassword, portal } = body;
     const isAdminReset = portal === "admin";
+    const isSuperRootReset = portal === "super_root";
+    const isPrivReset = isAdminReset || isSuperRootReset;
 
     if (isAdminReset && !hasMatchingRefererPath(req, PORTAL_PATHS.adminForgot)) {
       return NextResponse.json({ error: "Not Found" }, { status: 404 });
     }
+    if (isSuperRootReset && !hasMatchingRefererPath(req, PORTAL_PATHS.superRootForgot)) {
+      return NextResponse.json({ error: "Not Found" }, { status: 404 });
+    }
 
-    // IP rate limit: stricter for admin resets
-    const ipLimit = await checkRateLimitAsync(`forgot:${isAdminReset ? "admin:" : ""}ip:${clientIp}`, {
-      maxRequests: isAdminReset ? 3 : 5,
-      windowSeconds: isAdminReset ? 900 : 300,
+    // IP rate limit: stricter for privileged resets
+    const ipLimit = await checkRateLimitAsync(`forgot:${isSuperRootReset ? "super_root:" : isAdminReset ? "admin:" : ""}ip:${clientIp}`, {
+      maxRequests: isPrivReset ? 3 : 5,
+      windowSeconds: isPrivReset ? 900 : 300,
     });
     if (!ipLimit.success) {
       return rateLimitResponse(
@@ -85,7 +90,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const minLen = isAdminReset ? 10 : 8;
+    const minLen = isSuperRootReset ? 12 : isAdminReset ? 10 : 8;
     if (!newPassword || typeof newPassword !== "string" || newPassword.length < minLen) {
       return NextResponse.json(
         { error: `New password must be at least ${minLen} characters long for account security` },
@@ -101,10 +106,22 @@ export async function POST(req: Request) {
     }
 
     // Role isolation:
-    // - SUPER_ROOT_ADMIN can NEVER be reset via email forgot-password!
+    // - Super Root reset ONLY matches active SUPER_ROOT_ADMIN
     // - Admin reset ONLY matches active ADMIN / SUPER_ADMIN accounts
     // - Member reset ONLY matches USER accounts
-    const user = isAdminReset
+    const srLower = cleanIdentifier.toLowerCase();
+    const isValidSrAlias = srLower === "superroot" || srLower === "superrootadmin" || srLower === "superroot@seoralink.com";
+    const user = isSuperRootReset
+      ? await db.user.findFirst({
+          where: {
+            email: { equals: cleanEmail, mode: "insensitive" },
+            role: "SUPER_ROOT_ADMIN",
+            status: "ACTIVE",
+            ...(isValidSrAlias ? {} : { customId: { equals: cleanIdentifier, mode: "insensitive" } }),
+          },
+          select: { id: true, customId: true, username: true, email: true, fullName: true, role: true, adminId: true },
+        })
+      : isAdminReset
       ? await db.user.findFirst({
           where: {
             email: { equals: cleanEmail, mode: "insensitive" },
@@ -127,17 +144,17 @@ export async function POST(req: Request) {
         });
 
     if (!user) {
-      if (isAdminReset) {
+      if (isPrivReset) {
         await recordActivity({
           req,
           customId: cleanIdentifier.slice(0, 64),
-          role: "ADMIN",
-          action: "ADMIN_PASSWORD_RESET_FAILED",
+          role: isSuperRootReset ? "SUPER_ROOT_ADMIN" : "ADMIN",
+          action: isSuperRootReset ? "SUPER_ROOT_PASSWORD_RESET_FAILED" : "ADMIN_PASSWORD_RESET_FAILED",
           category: "SECURITY",
           details: { reason: "Account not matched", email: cleanEmail },
         });
         return NextResponse.json(
-          { error: "Invalid verification code or administrator details." },
+          { error: "Invalid verification code or account details." },
           { status: 400 }
         );
       }
@@ -147,31 +164,31 @@ export async function POST(req: Request) {
       );
     }
 
-    // Admin password reset ALWAYS requires Email OTP regardless of toggle settings
+    // Privileged password reset ALWAYS requires Email OTP regardless of toggle settings
     const otpValidation = await validateAndConsumeOtp({
       email: cleanEmail,
       code: otpCode,
       purpose: "FORGOT_PASSWORD",
-      adminId: isAdminReset ? user.id : user.adminId,
-      forceRequire: isAdminReset,
+      adminId: isAdminReset ? user.id : isSuperRootReset ? null : user.adminId,
+      forceRequire: isPrivReset,
     });
 
     if (!otpValidation.success) {
-      if (isAdminReset) {
+      if (isPrivReset) {
         await recordActivity({
           req,
           userId: user.id,
           customId: user.customId,
           fullName: user.fullName,
           role: user.role,
-          adminId: user.id,
-          action: "ADMIN_PASSWORD_RESET_FAILED",
+          adminId: isAdminReset ? user.id : null,
+          action: isSuperRootReset ? "SUPER_ROOT_PASSWORD_RESET_FAILED" : "ADMIN_PASSWORD_RESET_FAILED",
           category: "SECURITY",
           details: { reason: "Invalid OTP" },
         });
       }
       return NextResponse.json(
-        { error: isAdminReset ? "Invalid verification code or administrator details." : (otpValidation.error || "Invalid or expired password reset verification code.") },
+        { error: isPrivReset ? "Invalid verification code or account details." : (otpValidation.error || "Invalid or expired password reset verification code.") },
         { status: 400 }
       );
     }
@@ -183,15 +200,15 @@ export async function POST(req: Request) {
       data: { passwordHash },
     });
 
-    if (isAdminReset) {
+    if (isPrivReset) {
       await recordActivity({
         req,
         userId: user.id,
         customId: user.customId,
         fullName: user.fullName,
         role: user.role,
-        adminId: user.id,
-        action: "ADMIN_PASSWORD_RESET_SELF",
+        adminId: isAdminReset ? user.id : null,
+        action: isSuperRootReset ? "SUPER_ROOT_PASSWORD_RESET_SELF" : "ADMIN_PASSWORD_RESET_SELF",
         category: "SECURITY",
         details: { sessionsInvalidated: true },
       });
@@ -199,21 +216,21 @@ export async function POST(req: Request) {
       const alertTo = process.env.SECURITY_ALERT_EMAIL?.trim() || user.email;
       void sendNotificationEmail({
         to: alertTo,
-        subject: `[SEORALINK SECURITY] Admin Password Reset for ${user.customId}`,
-        title: "Administrator Password Changed",
+        subject: `[SEORALINK SECURITY] ${isSuperRootReset ? "SUPER ROOT" : "Admin"} Password Reset for ${user.customId}`,
+        title: `${isSuperRootReset ? "SUPER ROOT" : "Administrator"} Password Changed`,
         message:
-          `Password for admin account <strong>${user.customId}</strong> was just reset via Email OTP.<br>` +
+          `Password for account <strong>${user.customId}</strong> was just reset via Email OTP.<br>` +
           `Time (UTC): ${new Date().toISOString()}<br>` +
           `IP: ${geo.ipAddress} (${geo.country})<br>` +
           `Device: ${geo.os} / ${geo.browser}<br><br>` +
-          `All prior sessions have been invalidated. If this was not you, contact Super Root immediately.`,
+          `All prior sessions have been invalidated.`,
       }).catch(() => {});
     }
 
     return NextResponse.json({
       success: true,
-      message: isAdminReset
-        ? `Password for Admin ${user.customId} has been reset successfully! All old sessions have been signed out.`
+      message: isPrivReset
+        ? `Password for ${user.customId} has been reset successfully! All old sessions have been signed out.`
         : `Password for ${user.customId}${user.username ? ` (@${user.username})` : ""} has been reset successfully! You may now sign in with your new password.`,
     });
   } catch (error: any) {

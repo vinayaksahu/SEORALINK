@@ -6,6 +6,14 @@ import { getClientIp, checkRateLimitAsync, rateLimitResponse } from "@/lib/rateL
 import { recordLoginSession, recordActivity, parseDeviceAndGeo } from "@/lib/auditLogger";
 import { sendNotificationEmail } from "@/lib/mail";
 import { PORTAL_PATHS } from "@/lib/portalPaths";
+import { generateAndSendOtp, validateAndConsumeOtp } from "@/lib/otp";
+
+function maskEmail(email: string): string {
+  const [local, domain] = email.split("@");
+  if (!local || !domain) return "***";
+  if (local.length <= 2) return `${local[0] || "*"}***@${domain}`;
+  return `${local[0]}***${local[local.length - 1]}@${domain}`;
+}
 
 function hasMatchingRefererPath(req: Request, expectedPath: string): boolean {
   const referer = req.headers.get("referer");
@@ -94,7 +102,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { identifier, password, requireAdmin, portal } = await req.json();
+    const { identifier, password, requireAdmin, portal, otpCode, resendOtp } = await req.json();
 
     if (!identifier || !password || typeof identifier !== "string" || typeof password !== "string") {
       return NextResponse.json(
@@ -389,6 +397,88 @@ export async function POST(req: Request) {
         },
         { status: 401 }
       );
+    }
+
+    // Mandatory Email OTP (2FA) for SUPER_ROOT_ADMIN, ADMIN, and SUPER_ADMIN logins
+    // Password has ALREADY been verified above before sending or checking OTP.
+    if (isSuperRoot || isAdmin) {
+      const otpPurpose = isSuperRoot ? "SUPER_ROOT_LOGIN" : "ADMIN_LOGIN";
+      const cleanOtp = typeof otpCode === "string" ? otpCode.trim() : "";
+
+      if (!cleanOtp || resendOtp) {
+        const otpRes = await generateAndSendOtp({
+          email: user.email,
+          purpose: otpPurpose,
+          recipientName: `${user.fullName} (${user.customId})`,
+          adminId: isAdmin ? user.id : null,
+          forceRequire: true,
+        });
+
+        await recordActivity({
+          req,
+          userId: user.id,
+          customId: user.customId,
+          fullName: user.fullName,
+          role: user.role,
+          adminId: isAdmin ? user.id : null,
+          action: isSuperRoot ? "SUPER_ROOT_LOGIN_OTP_SENT" : "ADMIN_LOGIN_OTP_SENT",
+          category: "SECURITY",
+          details: { sent: otpRes.success, resend: Boolean(resendOtp) },
+        });
+
+        if (!otpRes.success) {
+          return NextResponse.json(
+            { error: otpRes.message || "Failed to send login OTP email. Check SMTP configuration." },
+            { status: otpRes.cooldownSeconds ? 429 : 500 }
+          );
+        }
+
+        return NextResponse.json({
+          success: true,
+          requiresOtp: true,
+          emailMasked: maskEmail(user.email),
+          message: `A 6-digit login OTP has been sent to ${maskEmail(user.email)}.`,
+        });
+      }
+
+      const otpValidation = await validateAndConsumeOtp({
+        email: user.email,
+        code: cleanOtp,
+        purpose: otpPurpose,
+        adminId: isAdmin ? user.id : null,
+        forceRequire: true,
+      });
+
+      if (!otpValidation.success) {
+        await recordLoginSession({
+          req,
+          userId: user.id,
+          customId: user.customId,
+          fullName: user.fullName,
+          role: user.role,
+          adminId: user.adminId,
+          status: "FAILED",
+          failureReason: "Invalid or expired login OTP",
+          portal: isSuperRoot ? "super_root" : "admin",
+        });
+
+        if (isSuperRoot) {
+          notifySuperRootSecurityEvent({
+            event: "LOGIN_FAILED",
+            ipAddress: geo.ipAddress,
+            country: geo.country,
+            city: geo.city,
+            browser: geo.browser,
+            os: geo.os,
+            reason: "Invalid or expired 2FA login OTP",
+          });
+        }
+
+        return NextResponse.json(
+          { error: otpValidation.error || "Invalid or expired login OTP code." },
+          { status: 401 }
+        );
+      }
     }
 
     // Record successful login session & activity

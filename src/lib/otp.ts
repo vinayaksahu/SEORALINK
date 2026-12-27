@@ -7,9 +7,11 @@ export type OtpPurpose =
   | "REGISTRATION"
   | "FORGOT_PASSWORD"
   | "WITHDRAWAL"
-  | "PROFILE_UPDATE";
+  | "PROFILE_UPDATE"
+  | "ADMIN_LOGIN"
+  | "SUPER_ROOT_LOGIN";
 
-const PURPOSE_CONFIG_KEYS: Record<OtpPurpose, string> = {
+const PURPOSE_CONFIG_KEYS: Partial<Record<OtpPurpose, string>> = {
   REGISTRATION: "OTP_ENABLED_REGISTRATION",
   FORGOT_PASSWORD: "OTP_ENABLED_FORGOT_PASSWORD",
   WITHDRAWAL: "OTP_ENABLED_WITHDRAWAL",
@@ -21,6 +23,8 @@ const PURPOSE_LABELS: Record<OtpPurpose, string> = {
   FORGOT_PASSWORD: "Password Reset",
   WITHDRAWAL: "Withdrawal Authorization",
   PROFILE_UPDATE: "Profile & Wallet Update",
+  ADMIN_LOGIN: "Admin Login Verification (2FA)",
+  SUPER_ROOT_LOGIN: "Super Root Login Verification (2FA)",
 };
 
 import { getBranchSystemConfig } from "@/lib/adminBranchConfig";
@@ -33,6 +37,7 @@ import { getBranchSystemConfig } from "@/lib/adminBranchConfig";
 export async function isOtpFeatureEnabled(purpose: OtpPurpose, adminId?: string | null): Promise<boolean> {
   try {
     const configKey = PURPOSE_CONFIG_KEYS[purpose];
+    if (!configKey) return true; // Privileged login 2FA purposes are always enabled
     const { value } = await getBranchSystemConfig(configKey, adminId);
 
     if (value === null) {
@@ -54,10 +59,10 @@ export async function isOtpFeatureEnabled(purpose: OtpPurpose, adminId?: string 
 export async function getAllOtpSettings(adminId?: string | null): Promise<Record<OtpPurpose, boolean>> {
   try {
     const [reg, forgot, withdr, prof] = await Promise.all([
-      getBranchSystemConfig(PURPOSE_CONFIG_KEYS.REGISTRATION, adminId),
-      getBranchSystemConfig(PURPOSE_CONFIG_KEYS.FORGOT_PASSWORD, adminId),
-      getBranchSystemConfig(PURPOSE_CONFIG_KEYS.WITHDRAWAL, adminId),
-      getBranchSystemConfig(PURPOSE_CONFIG_KEYS.PROFILE_UPDATE, adminId),
+      getBranchSystemConfig(PURPOSE_CONFIG_KEYS.REGISTRATION!, adminId),
+      getBranchSystemConfig(PURPOSE_CONFIG_KEYS.FORGOT_PASSWORD!, adminId),
+      getBranchSystemConfig(PURPOSE_CONFIG_KEYS.WITHDRAWAL!, adminId),
+      getBranchSystemConfig(PURPOSE_CONFIG_KEYS.PROFILE_UPDATE!, adminId),
     ]);
 
     return {
@@ -65,6 +70,8 @@ export async function getAllOtpSettings(adminId?: string | null): Promise<Record
       FORGOT_PASSWORD: forgot.value === null ? true : forgot.value === "true" || forgot.value === "1",
       WITHDRAWAL: withdr.value === null ? true : withdr.value === "true" || withdr.value === "1",
       PROFILE_UPDATE: prof.value === null ? false : prof.value === "true" || prof.value === "1",
+      ADMIN_LOGIN: true,
+      SUPER_ROOT_LOGIN: true,
     };
   } catch (err) {
     console.error("[getAllOtpSettings Error]", err);
@@ -73,6 +80,8 @@ export async function getAllOtpSettings(adminId?: string | null): Promise<Record
       FORGOT_PASSWORD: true,
       WITHDRAWAL: true,
       PROFILE_UPDATE: true,
+      ADMIN_LOGIN: true,
+      SUPER_ROOT_LOGIN: true,
     };
   }
 }

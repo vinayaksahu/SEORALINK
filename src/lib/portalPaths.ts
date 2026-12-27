@@ -14,6 +14,7 @@ function normalizePath(raw: string | undefined, fallback: string): string {
 export const PORTAL_PATHS = {
   superRoot: normalizePath(process.env.NEXT_PUBLIC_SUPERROOT_PATH, "/sr-9f3k7w2m8x4q6p"),
   superRootLogin: normalizePath(process.env.NEXT_PUBLIC_SUPERROOT_LOGIN_PATH, "/sr-9f3k7w2m8x4q6p-gate"),
+  superRootForgot: normalizePath(process.env.NEXT_PUBLIC_SUPERROOT_FORGOT_PATH, "/sr-9f3k7w2m8x4q6p-recover"),
   adminLogin: normalizePath(process.env.NEXT_PUBLIC_ADMIN_LOGIN_PATH, "/ad-6v8n2c5r9j3t7h-gate"),
   adminForgot: normalizePath(process.env.NEXT_PUBLIC_ADMIN_FORGOT_PATH, "/ad-6v8n2c5r9j3t7h-recover"),
   memberLogin: normalizePath(process.env.NEXT_PUBLIC_MEMBER_LOGIN_PATH, "/mb-4z7p9k2w6m8d3x-signin"),
@@ -25,6 +26,7 @@ export const LEGACY_BLOCKED_PATHS = [
   "/adminlogin",
   "/admin-forgot-password",
   "/superrootadminlogin",
+  "/superrootadmin-forgot-password",
   "/superrootadmin",
   "/login",
   "/register",
