@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { AdminMobileNav } from "@/components/AdminMobileNav";
 import { LanguageSelector } from "@/components/LanguageSelector";
+import { IdleSessionGuard } from "@/components/IdleSessionGuard";
 
 export default async function AdminLayout({
   children,
@@ -56,6 +57,12 @@ export default async function AdminLayout({
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#040711] text-slate-900 dark:text-[#e2e8f0] flex flex-col selection:bg-[#d4af37] selection:text-black">
+      <IdleSessionGuard
+        timeoutMinutes={15}
+        warningSeconds={60}
+        redirectPath={PORTAL_PATHS.adminLogin}
+        storageKey="sl_admin_last_activity"
+      />
       {/* Super Root Impersonation Banner */}
       {isSuperImpersonating && (
         <div className="bg-gradient-to-r from-rose-950 via-amber-950 to-rose-950 border-b border-rose-500/40 text-amber-300 px-4 py-2 text-xs font-mono flex flex-wrap items-center justify-between gap-2 shadow-lg sticky top-0 z-30">

@@ -48,6 +48,7 @@ import {
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { SurveillanceLogsView } from "@/components/SurveillanceLogsView";
 import { SuperRootCryptoDepositsView } from "@/components/SuperRootCryptoDepositsView";
+import { IdleSessionGuard } from "@/components/IdleSessionGuard";
 import { PORTAL_PATHS } from "@/lib/portalPaths";
 
 interface AdminItem {
@@ -606,6 +607,12 @@ export default function SuperRootAdminPage() {
 
   return (
     <div className="min-h-screen bg-[#040711] text-slate-100 font-sans selection:bg-rose-500 selection:text-white">
+      <IdleSessionGuard
+        timeoutMinutes={10}
+        warningSeconds={60}
+        redirectPath={PORTAL_PATHS.superRootLogin}
+        storageKey="sl_sr_last_activity"
+      />
       {/* Action Notification Toast */}
       {actionMsg && (
         <div

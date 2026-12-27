@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { MemberMobileNav } from "@/components/MemberMobileNav";
 import { LanguageSelector } from "@/components/LanguageSelector";
+import { IdleSessionGuard } from "@/components/IdleSessionGuard";
 import { TIER_VALUES } from "@/lib/constants";
 import { PORTAL_PATHS } from "@/lib/portalPaths";
 
@@ -107,6 +108,12 @@ export default async function MemberLayout({
 
   return (
     <div className="min-h-screen bg-[#040711] text-[#e2e8f0] flex flex-col selection:bg-[#d4af37] selection:text-black">
+      <IdleSessionGuard
+        timeoutMinutes={30}
+        warningSeconds={60}
+        redirectPath={PORTAL_PATHS.memberLogin}
+        storageKey="sl_member_last_activity"
+      />
       {/* Admin Impersonation Notice Banner */}
       {isImpersonating && (
         <div className="bg-gradient-to-r from-amber-600 via-red-600 to-amber-700 text-white text-xs font-bold px-3 sm:px-6 py-2 flex items-center justify-between shadow-xl sticky top-0 z-50 border-b border-white/20">
