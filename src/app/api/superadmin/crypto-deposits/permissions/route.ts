@@ -223,19 +223,31 @@ export async function POST(req: Request) {
       }
     }
 
+    const evmAddressRegex = /^0x[a-fA-F0-9]{40}$/;
+
     // 3. Update Dedicated Vault Addresses Pool
     let sanitizedPool: any[] | null = null;
     if (Array.isArray(depositAddresses)) {
-      sanitizedPool = depositAddresses
-        .filter((item: any) => item && typeof item.address === "string" && item.address.trim().length > 0)
-        .map((item: any, idx: number) => ({
+      sanitizedPool = [];
+      for (let idx = 0; idx < depositAddresses.length; idx++) {
+        const item = depositAddresses[idx];
+        if (!item || typeof item.address !== "string" || !item.address.trim()) continue;
+        const cleanAddr = item.address.trim();
+        if (!evmAddressRegex.test(cleanAddr)) {
+          return NextResponse.json(
+            { error: `Invalid BEP-20 wallet address at position ${idx + 1}. Must be a 42-character 0x hex address.` },
+            { status: 400 }
+          );
+        }
+        sanitizedPool.push({
           id: item.id || `addr_${Date.now()}_${idx}`,
-          address: item.address.trim(),
-          label: item.label ? item.label.trim() : `Wallet ${idx + 1}`,
+          address: cleanAddr,
+          label: item.label ? String(item.label).trim() : `Wallet ${idx + 1}`,
           network: item.network || "USDT_BEP20",
           isActive: item.isActive !== false,
           isPrimary: Boolean(item.isPrimary),
-        }));
+        });
+      }
 
       for (const aId of adminIds) {
         await db.systemConfig.upsert({
@@ -260,6 +272,12 @@ export async function POST(req: Request) {
 
     // Determine primary vault address
     let effectivePrimaryAddr = vaultAddress !== undefined ? (typeof vaultAddress === "string" ? vaultAddress.trim() : "") : null;
+    if (effectivePrimaryAddr && !evmAddressRegex.test(effectivePrimaryAddr)) {
+      return NextResponse.json(
+        { error: "Invalid vaultAddress. Must be a valid 42-character BEP-20 0x address." },
+        { status: 400 }
+      );
+    }
     if (sanitizedPool && sanitizedPool.length > 0) {
       const p = sanitizedPool.find((a) => a.isPrimary && a.isActive) || sanitizedPool.find((a) => a.isActive) || sanitizedPool[0];
       if (p) effectivePrimaryAddr = p.address;
@@ -308,6 +326,12 @@ export async function POST(req: Request) {
     // 5. Update dedicated vault QR code URL
     if (vaultQrUrl !== undefined) {
       const cleanQr = typeof vaultQrUrl === "string" ? vaultQrUrl.trim() : "";
+      if (cleanQr && !/^(https:\/\/|\/|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(cleanQr)) {
+        return NextResponse.json(
+          { error: "Invalid QR code URL. Only HTTPS URLs, relative paths, or raster image data URLs are allowed." },
+          { status: 400 }
+        );
+      }
       for (const aId of adminIds) {
         await db.systemConfig.upsert({
           where: { key: `ADMIN_DEPOSIT_QR_${aId}` },
@@ -357,7 +381,10 @@ export async function POST(req: Request) {
       details: {
         adminId,
         depositMode,
-        vaultAddress,
+        distributionMode,
+        vaultAddress: effectivePrimaryAddr ?? vaultAddress,
+        depositAddresses: sanitizedPool ? sanitizedPool.map((p) => p.address) : undefined,
+        vaultQrUpdated: vaultQrUrl !== undefined,
         permissionsCount: Array.isArray(permissions) ? permissions.length : undefined,
       },
     });

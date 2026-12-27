@@ -1,13 +1,72 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { comparePassword, createSessionToken } from "@/lib/auth";
+import { comparePassword, computePasswordVersion, createSessionToken, parseCsvEnv } from "@/lib/auth";
 import { cookies } from "next/headers";
 import { getClientIp, checkRateLimitAsync, rateLimitResponse } from "@/lib/rateLimit";
-import { recordLoginSession, recordActivity } from "@/lib/auditLogger";
+import { recordLoginSession, recordActivity, parseDeviceAndGeo } from "@/lib/auditLogger";
+import { sendNotificationEmail } from "@/lib/mail";
+
+function notifySuperRootSecurityEvent(params: {
+  event: "LOGIN_SUCCESS" | "LOGIN_FAILED" | "LOGIN_BLOCKED";
+  ipAddress: string;
+  country: string;
+  city: string;
+  browser: string;
+  os: string;
+  reason?: string;
+}) {
+  const alertTo = process.env.SECURITY_ALERT_EMAIL?.trim() || process.env.SMTP_USER?.trim();
+  if (!alertTo) return;
+  const timestamp = new Date().toISOString();
+  const title =
+    params.event === "LOGIN_SUCCESS"
+      ? "SUPER ROOT Login Detected"
+      : params.event === "LOGIN_BLOCKED"
+      ? "Blocked SUPER ROOT Login Attempt"
+      : "Failed SUPER ROOT Login Attempt";
+  const message =
+    `Event: ${params.event}<br>` +
+    `Time (UTC): ${timestamp}<br>` +
+    `IP Address: ${params.ipAddress}<br>` +
+    `Location: ${params.country}${params.city ? ` (${params.city})` : ""}<br>` +
+    `Device: ${params.os} / ${params.browser}` +
+    (params.reason ? `<br>Reason: ${params.reason}` : "") +
+    `<br><br>If this was NOT you, immediately rotate SUPERROOT password, JWT_SECRET, and block this IP in Cloudflare WAF.`;
+
+  // Fire-and-forget so login latency/outcome is unaffected
+  void sendNotificationEmail({
+    to: alertTo,
+    subject: `[SEORALINK SECURITY] ${title} from ${params.ipAddress}`,
+    title,
+    message,
+  }).catch((err) => {
+    console.warn("[Security Alert Email Error]", err?.message || err);
+  });
+}
 
 export async function POST(req: Request) {
   try {
     const clientIp = getClientIp(req);
+    const geo = parseDeviceAndGeo(req);
+
+    // Enforce env + DB IP blocklists before any login processing
+    const envBlockedIps = parseCsvEnv(process.env.BLOCKED_IPS);
+    const dbBlockedConfig = await db.systemConfig
+      .findUnique({ where: { key: "SECURITY_BLOCKED_IPS" }, select: { value: true } })
+      .catch(() => null);
+    const dbBlockedIps = parseCsvEnv(dbBlockedConfig?.value);
+
+    if (envBlockedIps.includes(clientIp) || dbBlockedIps.includes(clientIp)) {
+      await recordLoginSession({
+        req,
+        customId: "BLOCKED_IP",
+        role: "UNKNOWN",
+        status: "FAILED",
+        failureReason: "Blocked IP",
+        portal: "member",
+      });
+      return NextResponse.json({ error: "Access denied from this network." }, { status: 403 });
+    }
 
     // Global IP rate limit: max 10 login attempts per 60 seconds
     const ipLimit = await checkRateLimitAsync(`login:ip:${clientIp}`, {
@@ -23,7 +82,7 @@ export async function POST(req: Request) {
 
     const { identifier, password, requireAdmin, portal } = await req.json();
 
-    if (!identifier || !password) {
+    if (!identifier || !password || typeof identifier !== "string" || typeof password !== "string") {
       return NextResponse.json(
         { error: "Member ID or Username and password are required" },
         { status: 400 }
@@ -31,6 +90,63 @@ export async function POST(req: Request) {
     }
 
     const trimmed = identifier.trim();
+
+    // Optional strict IP / country allowlist for Super Root portal logins
+    if (portal === "super_root") {
+      const allowedIps = parseCsvEnv(process.env.SUPERROOT_ALLOWED_IPS);
+      if (allowedIps.length > 0 && !allowedIps.includes(clientIp)) {
+        await recordLoginSession({
+          req,
+          customId: trimmed.slice(0, 64),
+          role: "SUPER_ROOT_ADMIN",
+          status: "FAILED",
+          failureReason: "IP not in SUPERROOT_ALLOWED_IPS",
+          portal: "super_root",
+        });
+        notifySuperRootSecurityEvent({
+          event: "LOGIN_BLOCKED",
+          ipAddress: geo.ipAddress,
+          country: geo.country,
+          city: geo.city,
+          browser: geo.browser,
+          os: geo.os,
+          reason: "IP not in SUPERROOT_ALLOWED_IPS",
+        });
+        return NextResponse.json({ error: "Access denied from this network." }, { status: 403 });
+      }
+      const allowedCountries = parseCsvEnv(process.env.SUPERROOT_ALLOWED_COUNTRIES).map((c) => c.toUpperCase());
+      if (allowedCountries.length > 0 && !allowedCountries.includes(geo.country.toUpperCase())) {
+        await recordLoginSession({
+          req,
+          customId: trimmed.slice(0, 64),
+          role: "SUPER_ROOT_ADMIN",
+          status: "FAILED",
+          failureReason: `Country ${geo.country} not in SUPERROOT_ALLOWED_COUNTRIES`,
+          portal: "super_root",
+        });
+        notifySuperRootSecurityEvent({
+          event: "LOGIN_BLOCKED",
+          ipAddress: geo.ipAddress,
+          country: geo.country,
+          city: geo.city,
+          browser: geo.browser,
+          os: geo.os,
+          reason: `Country ${geo.country} blocked`,
+        });
+        return NextResponse.json({ error: "Access denied from this region." }, { status: 403 });
+      }
+      // Cross-IP brute-force protection for Super Root portal: max 5 attempts per 15 min across all IPs
+      const srGlobalLimit = await checkRateLimitAsync("login:super_root:global", {
+        maxRequests: 5,
+        windowSeconds: 900,
+      });
+      if (!srGlobalLimit.success) {
+        return rateLimitResponse(
+          srGlobalLimit.resetInSeconds,
+          `Too many Super Root login attempts. Please wait ${Math.ceil(srGlobalLimit.resetInSeconds / 60)} minutes.`
+        );
+      }
+    }
 
     // Disallow email login on member portal since multiple accounts can share the same email
     const isMemberPortal = portal !== "super_root" && portal !== "admin" && !requireAdmin;
@@ -89,6 +205,15 @@ export async function POST(req: Request) {
     });
 
     if (!user) {
+      await recordLoginSession({
+        req,
+        customId: trimmed.slice(0, 64),
+        role: portal === "super_root" ? "SUPER_ROOT_ADMIN" : (portal === "admin" || requireAdmin) ? "ADMIN" : "USER",
+        status: "FAILED",
+        failureReason: "Unknown identifier",
+        portal: portal === "super_root" ? "super_root" : (portal === "admin" || requireAdmin) ? "admin" : "member",
+      });
+
       return NextResponse.json(
         {
           error:
@@ -104,6 +229,31 @@ export async function POST(req: Request) {
 
     const isSuperRoot = user.role === "SUPER_ROOT_ADMIN";
     const isAdmin = user.role === "ADMIN" || user.role === "SUPER_ADMIN";
+
+    // Cross-IP account lockout for privileged accounts
+    if (isSuperRoot || isAdmin) {
+      const privLimit = await checkRateLimitAsync(`login:priv:${user.id}`, {
+        maxRequests: isSuperRoot ? 5 : 8,
+        windowSeconds: 900,
+      });
+      if (!privLimit.success) {
+        if (isSuperRoot) {
+          notifySuperRootSecurityEvent({
+            event: "LOGIN_BLOCKED",
+            ipAddress: geo.ipAddress,
+            country: geo.country,
+            city: geo.city,
+            browser: geo.browser,
+            os: geo.os,
+            reason: "Rate limit lockout triggered",
+          });
+        }
+        return rateLimitResponse(
+          privLimit.resetInSeconds,
+          `Too many login attempts for this privileged account. Please wait ${Math.ceil(privLimit.resetInSeconds / 60)} minutes.`
+        );
+      }
+    }
 
     if (user.status === "BLOCKED") {
       // If an Admin branch is blocked by Super Root Admin, show a technical gateway error
@@ -195,6 +345,18 @@ export async function POST(req: Request) {
         portal: portal || (isSuperRoot ? "super_root" : isAdmin ? "admin" : "member"),
       });
 
+      if (isSuperRoot) {
+        notifySuperRootSecurityEvent({
+          event: "LOGIN_FAILED",
+          ipAddress: geo.ipAddress,
+          country: geo.country,
+          city: geo.city,
+          browser: geo.browser,
+          os: geo.os,
+          reason: "Invalid password",
+        });
+      }
+
       return NextResponse.json(
         {
           error:
@@ -235,6 +397,17 @@ export async function POST(req: Request) {
       },
     });
 
+    if (isSuperRoot) {
+      notifySuperRootSecurityEvent({
+        event: "LOGIN_SUCCESS",
+        ipAddress: geo.ipAddress,
+        country: geo.country,
+        city: geo.city,
+        browser: geo.browser,
+        os: geo.os,
+      });
+    }
+
     // Determine redirect
     let redirectTo = "/member/dashboard";
     if (isSuperRoot) {
@@ -243,7 +416,7 @@ export async function POST(req: Request) {
       redirectTo = "/admin";
     }
 
-    // Create session token
+    // Create session token bound to current passwordHash version (pwv)
     const token = await createSessionToken({
       userId: user.id,
       customId: user.customId,
@@ -252,15 +425,22 @@ export async function POST(req: Request) {
       email: user.email,
       fullName: user.fullName,
       adminId: user.adminId,
+      pwv: computePasswordVersion(user.passwordHash),
     });
 
-    // Set cookie
+    // Set cookie (shorter maxAge for privileged accounts)
+    const cookieMaxAge = isSuperRoot
+      ? 60 * 60 * 4
+      : isAdmin
+      ? 60 * 60 * 12
+      : 60 * 60 * 24 * 7;
+
     const cookieStore = await cookies();
     cookieStore.set("sl_session", token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
-      maxAge: 60 * 60 * 24 * 7, // 7 days
+      maxAge: cookieMaxAge,
       path: "/",
     });
 
@@ -280,7 +460,7 @@ export async function POST(req: Request) {
   } catch (error: any) {
     console.error("[Login Error]", error);
     return NextResponse.json(
-      { error: error.message || "Failed to process login" },
+      { error: "Failed to process login" },
       { status: 500 }
     );
   }

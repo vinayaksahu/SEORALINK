@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { getSession, createSessionToken, verifySessionToken } from "@/lib/auth";
+import { getSession, computePasswordVersion, createSessionToken, validateSessionTokenAgainstDb } from "@/lib/auth";
 import { db } from "@/lib/db";
 
 export async function POST(req: Request) {
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
     // Verify admin privileges (either directly in sl_session or saved in sl_admin_session)
     if (!adminSession || (adminSession.role !== "ADMIN" && adminSession.role !== "SUPER_ADMIN")) {
       if (existingAdminToken) {
-        const verifiedAdmin = await verifySessionToken(existingAdminToken);
+        const verifiedAdmin = await validateSessionTokenAgainstDb(existingAdminToken);
         if (verifiedAdmin && (verifiedAdmin.role === "ADMIN" || verifiedAdmin.role === "SUPER_ADMIN")) {
           adminSession = verifiedAdmin;
           adminToken = existingAdminToken;
@@ -46,6 +46,7 @@ export async function POST(req: Request) {
         email: true,
         role: true,
         status: true,
+        passwordHash: true,
       },
     });
 
@@ -60,6 +61,8 @@ export async function POST(req: Request) {
       fullName: targetUser.fullName,
       email: targetUser.email,
       role: targetUser.role,
+      adminId: adminSession.userId,
+      pwv: computePasswordVersion(targetUser.passwordHash),
     });
 
     const isProduction = process.env.NODE_ENV === "production";

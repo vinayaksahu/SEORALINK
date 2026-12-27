@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { processTierQueue } from "@/lib/queueEngine";
 import { executeLedgerTransaction } from "@/lib/ledger";
 import Decimal from "decimal.js";
+import { recordActivity } from "@/lib/auditLogger";
 
 export async function POST(req: Request) {
   try {
@@ -81,6 +82,19 @@ export async function POST(req: Request) {
           tx
         );
 
+        await recordActivity({
+          req,
+          userId: session.userId,
+          customId: session.customId,
+          fullName: session.fullName,
+          role: session.role,
+          action: "SUPER_ROOT_DEPOSIT_APPROVED",
+          category: "FINANCE",
+          targetUserId: deposit.userId,
+          targetCustomId: deposit.user.customId,
+          details: { depositId: deposit.id, amount: deposit.amount.toString(), txHash: deposit.txHash },
+        });
+
         return NextResponse.json({
           success: true,
           message: `Deposit of $${parseFloat(deposit.amount.toString()).toFixed(2)} USDT approved for ${deposit.user.fullName} (${deposit.user.customId}).`,
@@ -119,6 +133,19 @@ export async function POST(req: Request) {
         },
       });
 
+      await recordActivity({
+        req,
+        userId: session.userId,
+        customId: session.customId,
+        fullName: session.fullName,
+        role: session.role,
+        action: "SUPER_ROOT_DEPOSIT_REJECTED",
+        category: "FINANCE",
+        targetUserId: deposit.userId,
+        targetCustomId: deposit.user.customId,
+        details: { depositId: deposit.id, reason: reason || "Rejected by Administration." },
+      });
+
       return NextResponse.json({
         success: true,
         message: `Deposit of $${parseFloat(deposit.amount.toString()).toFixed(2)} USDT rejected.`,
@@ -154,6 +181,24 @@ export async function POST(req: Request) {
           status: "APPROVED",
           txHash: txHash || "SUPER_ROOT_MANUAL_PAYOUT",
           processedAt: new Date(),
+        },
+      });
+
+      await recordActivity({
+        req,
+        userId: session.userId,
+        customId: session.customId,
+        fullName: session.fullName,
+        role: session.role,
+        action: "SUPER_ROOT_WITHDRAWAL_APPROVED",
+        category: "FINANCE",
+        targetUserId: withdrawal.userId,
+        targetCustomId: withdrawal.user.customId,
+        details: {
+          withdrawalId: withdrawal.id,
+          netAmount: withdrawal.netAmount.toString(),
+          toAddress: withdrawal.toAddress,
+          txHash: txHash || "SUPER_ROOT_MANUAL_PAYOUT",
         },
       });
 
@@ -207,6 +252,19 @@ export async function POST(req: Request) {
           },
           tx
         );
+
+        await recordActivity({
+          req,
+          userId: session.userId,
+          customId: session.customId,
+          fullName: session.fullName,
+          role: session.role,
+          action: "SUPER_ROOT_WITHDRAWAL_REJECTED",
+          category: "FINANCE",
+          targetUserId: withdrawal.userId,
+          targetCustomId: withdrawal.user.customId,
+          details: { withdrawalId: withdrawal.id, refundAmount: refundAmount.toFixed(2), reason },
+        });
 
         return NextResponse.json({
           success: true,

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
 import { runBlockchainMonitor } from "@/lib/blockchain/monitor";
 import { serializeBlockchainData } from "@/lib/blockchain/config";
 import { getSession } from "@/lib/auth";
@@ -6,16 +7,25 @@ import { getSession } from "@/lib/auth";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; // 60s timeout for serverless runner
 
+function safeSecretEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
 async function handleMonitor(req: Request) {
   try {
     const authHeader = req.headers.get("authorization");
     const url = new URL(req.url);
     const querySecret = url.searchParams.get("secret");
 
-    const expectedSecret = process.env.CRON_SECRET || "SL-cr0n-s3cr3t-2026-seoralink-key-x9p4";
-    const providedSecret = authHeader?.replace("Bearer ", "").trim() || querySecret?.trim();
+    const expectedSecret = process.env.CRON_SECRET?.trim();
+    const providedSecret = authHeader?.replace(/^Bearer\s+/i, "").trim() || querySecret?.trim();
 
-    let authorized = Boolean(providedSecret && providedSecret === expectedSecret);
+    let authorized = Boolean(
+      expectedSecret && providedSecret && safeSecretEqual(providedSecret, expectedSecret)
+    );
 
     if (!authorized) {
       // Allow logged-in Admin or SuperRootAdmin to manually trigger reconciliation

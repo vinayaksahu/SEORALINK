@@ -85,7 +85,11 @@ async function resetDatabase() {
   } else {
     // If no admin existed, create a fresh one
     console.log("Creating fresh Super Admin account...");
-    const adminPasswordHash = await hashPassword("Admin@123456");
+    const adminPassword = process.env.SEED_ADMIN_PASSWORD?.trim();
+    if (!adminPassword || adminPassword.length < 12) {
+      throw new Error("SEED_ADMIN_PASSWORD (min 12 chars) must be set in environment variables.");
+    }
+    const adminPasswordHash = await hashPassword(adminPassword);
     admin = await db.user.create({
       data: {
         customId: "SL000001",

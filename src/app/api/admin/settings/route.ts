@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { getAllOtpSettings } from "@/lib/otp";
 import { isRequireActiveSponsorEnabled } from "@/lib/referralPolicy";
 import { getBranchSystemConfig } from "@/lib/adminBranchConfig";
+import { recordActivity } from "@/lib/auditLogger";
 
 export const dynamic = "force-dynamic";
 
@@ -142,21 +143,37 @@ export async function POST(req: Request) {
     }
 
     const adminIds = [targetAdmin.id, targetAdmin.customId];
-    let primaryAddress = usdtAddress ? usdtAddress.trim() : "";
+    const evmAddressRegex = /^0x[a-fA-F0-9]{40}$/;
+    let primaryAddress = usdtAddress ? String(usdtAddress).trim() : "";
+    if (primaryAddress && !evmAddressRegex.test(primaryAddress)) {
+      return NextResponse.json(
+        { error: "Invalid USDT BEP-20 deposit address. Must be a 42-character 0x hex address." },
+        { status: 400 }
+      );
+    }
     let sanitizedAddresses: any[] = [];
 
     // 1. Process and save branch-isolated deposit addresses
     if (Array.isArray(depositAddresses) && depositAddresses.length > 0) {
-      sanitizedAddresses = depositAddresses
-        .filter((item: any) => item && typeof item.address === "string" && item.address.trim().length > 0)
-        .map((item: any, idx: number) => ({
+      for (let idx = 0; idx < depositAddresses.length; idx++) {
+        const item = depositAddresses[idx];
+        if (!item || typeof item.address !== "string" || !item.address.trim()) continue;
+        const cleanAddr = item.address.trim();
+        if (!evmAddressRegex.test(cleanAddr)) {
+          return NextResponse.json(
+            { error: `Invalid BEP-20 deposit address at position ${idx + 1}. Must be a 42-character 0x hex address.` },
+            { status: 400 }
+          );
+        }
+        sanitizedAddresses.push({
           id: item.id || `addr_${Date.now()}_${idx}`,
-          address: item.address.trim(),
-          label: item.label ? item.label.trim() : `Wallet ${idx + 1}`,
+          address: cleanAddr,
+          label: item.label ? String(item.label).trim() : `Wallet ${idx + 1}`,
           network: item.network || "USDT_BEP20",
           isActive: item.isActive !== false,
           isPrimary: Boolean(item.isPrimary),
-        }));
+        });
+      }
 
       if (sanitizedAddresses.length > 0) {
         const primaryItem =
@@ -313,6 +330,27 @@ export async function POST(req: Request) {
         });
       }
     }
+
+    await recordActivity({
+      req,
+      userId: session.userId,
+      customId: session.customId,
+      fullName: session.fullName,
+      role: session.role,
+      adminId: targetAdmin.id,
+      action: "BRANCH_SETTINGS_UPDATED",
+      category: "SECURITY",
+      targetUserId: targetAdmin.id,
+      targetCustomId: targetAdmin.customId,
+      details: {
+        primaryAddress: primaryAddress || undefined,
+        poolAddresses: sanitizedAddresses.map((a) => a.address),
+        distributionMode,
+        network,
+        otpSettings,
+        requireActiveSponsor,
+      },
+    });
 
     return NextResponse.json({
       success: true,

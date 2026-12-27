@@ -8,8 +8,12 @@ export function getMailTransporter(): Transporter {
     const host = process.env.SMTP_HOST || "smtp.gmail.com";
     const port = Number(process.env.SMTP_PORT) || 465;
     const isSecure = process.env.SMTP_SECURE === "true" || port === 465;
-    const user = process.env.SMTP_USER || "seoralinksupport@gmail.com";
-    const pass = process.env.SMTP_PASS || "oxmigvhtzwvxmyux";
+    const user = process.env.SMTP_USER?.trim();
+    const pass = process.env.SMTP_PASS?.trim();
+
+    if (!user || !pass) {
+      throw new Error("SMTP_USER and SMTP_PASS environment variables must be configured.");
+    }
 
     transporter = nodemailer.createTransport({
       host,
@@ -20,7 +24,7 @@ export function getMailTransporter(): Transporter {
         pass,
       },
       tls: {
-        rejectUnauthorized: false, // Prevents self-signed cert issues
+        rejectUnauthorized: true,
       },
       connectionTimeout: 10000,
       greetingTimeout: 10000,
@@ -150,16 +154,22 @@ export async function sendOtpEmail({
   } catch (primaryError: any) {
     console.warn("[Primary SMTP Failed, attempting Port 587 STARTTLS fallback]", primaryError?.message);
 
+    const user = process.env.SMTP_USER?.trim();
+    const pass = process.env.SMTP_PASS?.trim();
+    if (!user || !pass) {
+      throw primaryError;
+    }
+
     const fallbackMailer = nodemailer.createTransport({
       host: process.env.SMTP_HOST || "smtp.gmail.com",
       port: 587,
       secure: false, // STARTTLS
       auth: {
-        user: process.env.SMTP_USER || "seoralinksupport@gmail.com",
-        pass: process.env.SMTP_PASS || "oxmigvhtzwvxmyux",
+        user,
+        pass,
       },
       tls: {
-        rejectUnauthorized: false,
+        rejectUnauthorized: true,
       },
       connectionTimeout: 10000,
       greetingTimeout: 10000,

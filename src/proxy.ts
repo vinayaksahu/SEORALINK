@@ -2,12 +2,65 @@ import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
 
 const DEFAULT_FALLBACK_SECRET = "seoralink-default-jwt-secret-key-2026-auth";
-const rawSecret = process.env.JWT_SECRET;
-const secretKey = rawSecret || DEFAULT_FALLBACK_SECRET;
-const encodedKey = new TextEncoder().encode(secretKey);
+const rawSecret = process.env.JWT_SECRET?.trim();
+const isProd = process.env.NODE_ENV === "production";
+const encodedKey = rawSecret
+  ? new TextEncoder().encode(rawSecret)
+  : isProd
+  ? null
+  : new TextEncoder().encode(DEFAULT_FALLBACK_SECRET);
+
+function parseCsv(value?: string | null): string[] {
+  if (!value) return [];
+  return value.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+function getProxyClientIp(request: NextRequest): string {
+  const cfIp = request.headers.get("cf-connecting-ip");
+  if (cfIp) return cfIp.trim();
+  const realIp = request.headers.get("x-real-ip");
+  if (realIp) return realIp.trim();
+  const xff = request.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0]?.trim() || "";
+  return "";
+}
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const clientIp = getProxyClientIp(request);
+  const clientCountry = (
+    request.headers.get("cf-ipcountry") ||
+    request.headers.get("x-vercel-ip-country") ||
+    ""
+  ).toUpperCase().trim();
+
+  // Fail closed in production if JWT_SECRET is not configured
+  if (!encodedKey) {
+    return NextResponse.json(
+      { error: "Server security misconfiguration." },
+      { status: 500 }
+    );
+  }
+
+  // Global IP blocklist via environment variable (e.g. BLOCKED_IPS=113.108.53.118)
+  const blockedIps = parseCsv(process.env.BLOCKED_IPS);
+  if (clientIp && blockedIps.includes(clientIp)) {
+    return new NextResponse("Forbidden", { status: 403 });
+  }
+
+  // Optional strict IP/Country allowlist for Super Root routes & APIs
+  const isSuperRootSurface =
+    pathname.startsWith("/superrootadmin") || pathname.startsWith("/api/superadmin");
+  if (isSuperRootSurface) {
+    const allowedIps = parseCsv(process.env.SUPERROOT_ALLOWED_IPS);
+    if (allowedIps.length > 0 && (!clientIp || !allowedIps.includes(clientIp))) {
+      return new NextResponse("Forbidden", { status: 403 });
+    }
+    const allowedCountries = parseCsv(process.env.SUPERROOT_ALLOWED_COUNTRIES).map((c) => c.toUpperCase());
+    if (allowedCountries.length > 0 && (!clientCountry || !allowedCountries.includes(clientCountry))) {
+      return new NextResponse("Forbidden", { status: 403 });
+    }
+  }
 
   // -------------------------------------------------------------------------
   // 0. CSRF & Cross-Origin Mutation Protection for State-Changing API Requests
@@ -21,12 +74,18 @@ export async function proxy(request: NextRequest) {
       if (origin && host) {
         try {
           const originHost = new URL(origin).host;
+          let appHost = "";
+          if (process.env.NEXT_PUBLIC_APP_URL) {
+            try {
+              appHost = new URL(process.env.NEXT_PUBLIC_APP_URL).host;
+            } catch {}
+          }
           const isAllowed =
             originHost === host ||
+            (appHost && originHost === appHost) ||
+            originHost === "seoralink.com" ||
             originHost.endsWith(".seoralink.com") ||
-            originHost.endsWith(".vercel.app") ||
-            originHost.includes("localhost") ||
-            originHost.includes("127.0.0.1");
+            (!isProd && (originHost.includes("localhost") || originHost.includes("127.0.0.1")));
 
           if (!isAllowed) {
             console.warn(`[Security Alert] Blocked cross-origin mutation attempt from: ${origin} targeting: ${host}`);
@@ -53,7 +112,8 @@ export async function proxy(request: NextRequest) {
       const { payload } = await jwtVerify(token, encodedKey, {
         algorithms: ["HS256"],
       });
-      session = payload;
+      // Require pwv claim so legacy pre-patch tokens are immediately invalidated
+      session = payload && typeof payload.pwv === "string" ? payload : null;
     } catch {
       session = null;
     }
@@ -99,7 +159,7 @@ export async function proxy(request: NextRequest) {
           const { payload: adminPayload } = await jwtVerify(adminToken, encodedKey, {
             algorithms: ["HS256"],
           });
-          if (adminPayload && (adminPayload.role === "ADMIN" || adminPayload.role === "SUPER_ADMIN")) {
+          if (adminPayload && typeof adminPayload.pwv === "string" && (adminPayload.role === "ADMIN" || adminPayload.role === "SUPER_ADMIN")) {
             const response = NextResponse.redirect(request.nextUrl);
             response.cookies.set("sl_session", adminToken, {
               httpOnly: true,

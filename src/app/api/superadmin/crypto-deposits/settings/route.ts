@@ -180,7 +180,13 @@ export async function POST(req: Request) {
     }
 
     // Update Token Contract
-    if (tokenContract && typeof tokenContract === "string" && tokenContract.trim().startsWith("0x")) {
+    if (tokenContract !== undefined && tokenContract !== null && tokenContract !== "") {
+      if (typeof tokenContract !== "string" || !/^0x[a-fA-F0-9]{40}$/.test(tokenContract.trim())) {
+        return NextResponse.json(
+          { error: "Invalid tokenContract. Must be a 42-character BEP-20 0x address." },
+          { status: 400 }
+        );
+      }
       await db.systemConfig.upsert({
         where: { key: "USDT_BSC_CONTRACT" },
         create: {
@@ -192,16 +198,46 @@ export async function POST(req: Request) {
       });
     }
 
-    // Update Custom RPC
+    // Update Custom RPC (HTTPS only, reject private/localhost hosts to prevent SSRF)
     if (rpcUrl !== undefined) {
+      const rawRpc = typeof rpcUrl === "string" ? rpcUrl.trim() : "";
+      if (rawRpc) {
+        const urls = rawRpc.split(",").map((u) => u.trim()).filter(Boolean);
+        for (const u of urls) {
+          let parsed: URL;
+          try {
+            parsed = new URL(u);
+          } catch {
+            return NextResponse.json({ error: `Invalid RPC URL: ${u}` }, { status: 400 });
+          }
+          const h = parsed.hostname.toLowerCase();
+          if (
+            parsed.protocol !== "https:" ||
+            h === "localhost" ||
+            h === "127.0.0.1" ||
+            h === "::1" ||
+            h.startsWith("10.") ||
+            h.startsWith("192.168.") ||
+            /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(h) ||
+            h.endsWith(".local") ||
+            h.endsWith(".internal") ||
+            h === "169.254.169.254"
+          ) {
+            return NextResponse.json(
+              { error: "Custom RPC URL must use HTTPS and point to a public host." },
+              { status: 400 }
+            );
+          }
+        }
+      }
       await db.systemConfig.upsert({
         where: { key: "BSC_RPC_URL" },
         create: {
           key: "BSC_RPC_URL",
-          value: typeof rpcUrl === "string" ? rpcUrl.trim() : "",
+          value: rawRpc,
           description: "Custom primary BSC JSON-RPC endpoints (comma-separated)",
         },
-        update: { value: typeof rpcUrl === "string" ? rpcUrl.trim() : "" },
+        update: { value: rawRpc },
       });
     }
 

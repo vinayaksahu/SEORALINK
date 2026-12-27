@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { getSession, createSessionToken } from "@/lib/auth";
+import { getSession, computePasswordVersion, createSessionToken } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { recordActivity } from "@/lib/auditLogger";
 
 export async function POST(req: Request) {
   try {
@@ -41,7 +42,7 @@ export async function POST(req: Request) {
         secure: isProduction,
         sameSite: "lax",
         path: "/",
-        maxAge: 60 * 60 * 24, // 24 hours
+        maxAge: 60 * 60 * 4, // 4 hours
       });
     }
 
@@ -53,6 +54,7 @@ export async function POST(req: Request) {
       email: targetAdmin.email,
       role: targetAdmin.role,
       adminId: targetAdmin.id,
+      pwv: computePasswordVersion(targetAdmin.passwordHash),
     });
 
     // Set active session to the branch admin
@@ -61,7 +63,20 @@ export async function POST(req: Request) {
       secure: isProduction,
       sameSite: "lax",
       path: "/",
-      maxAge: 60 * 60 * 24 * 7,
+      maxAge: 60 * 60 * 12,
+    });
+
+    await recordActivity({
+      req,
+      userId: currentSession.userId,
+      customId: currentSession.customId,
+      fullName: currentSession.fullName,
+      role: currentSession.role,
+      action: "SUPER_ROOT_IMPERSONATE_ADMIN",
+      category: "SECURITY",
+      targetUserId: targetAdmin.id,
+      targetCustomId: targetAdmin.customId,
+      details: { targetAdminId: targetAdmin.id },
     });
 
     return NextResponse.json({

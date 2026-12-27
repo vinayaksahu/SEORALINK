@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { verifySessionToken } from "@/lib/auth";
+import { validateSessionTokenAgainstDb } from "@/lib/auth";
 
 export async function POST(req: Request) {
   const cookieStore = await cookies();
   const superToken = cookieStore.get("sl_super_session")?.value;
 
   if (superToken) {
-    const verifiedSuper = await verifySessionToken(superToken);
+    const verifiedSuper = await validateSessionTokenAgainstDb(superToken);
     if (verifiedSuper && verifiedSuper.role === "SUPER_ROOT_ADMIN") {
       const isProduction = process.env.NODE_ENV === "production";
       // Restore Super Root Admin session
@@ -16,8 +16,10 @@ export async function POST(req: Request) {
         secure: isProduction,
         sameSite: "lax",
         path: "/",
-        maxAge: 60 * 60 * 24 * 7,
+        maxAge: 60 * 60 * 4,
       });
+    } else {
+      cookieStore.delete("sl_session");
     }
   }
 

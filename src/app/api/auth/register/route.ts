@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { hashPassword, createSessionToken } from "@/lib/auth";
+import { hashPassword, computePasswordVersion, createSessionToken } from "@/lib/auth";
 import { generateCustomId, validateUsernameFormat } from "@/lib/utils";
 import { cookies } from "next/headers";
 import { isUserSystemExited } from "@/lib/userStatus";
@@ -191,7 +191,7 @@ export async function POST(req: Request) {
       },
     });
 
-    // Create session token
+    // Create session token bound to password version
     const token = await createSessionToken({
       userId: user.id,
       customId: user.customId,
@@ -200,6 +200,7 @@ export async function POST(req: Request) {
       email: user.email,
       fullName: user.fullName,
       adminId: user.adminId,
+      pwv: computePasswordVersion(passwordHash),
     });
 
     // Set HTTP-only cookie

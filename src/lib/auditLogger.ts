@@ -17,15 +17,15 @@ export interface GeoDeviceInfo {
 export function parseDeviceAndGeo(req: Request): GeoDeviceInfo {
   const ipAddress = getClientIp(req);
 
-  // Cloudflare & Vercel edge geolocation headers
-  const countryHeader =
-    req.headers.get("cf-ipcountry") ||
-    req.headers.get("x-vercel-ip-country") ||
-    "";
-  const cityHeader =
-    req.headers.get("cf-ipcity") ||
-    req.headers.get("x-vercel-ip-city") ||
-    "";
+  // Cloudflare & Vercel edge geolocation headers (do NOT mix providers;
+  // when Cloudflare proxies to Vercel, x-vercel-ip-city is Cloudflare's PoP city, not the client's city)
+  const cfCountry = req.headers.get("cf-ipcountry") || "";
+  const cfCity = req.headers.get("cf-ipcity") || "";
+  const vercelCountry = req.headers.get("x-vercel-ip-country") || "";
+  const vercelCity = req.headers.get("x-vercel-ip-city") || "";
+
+  const countryHeader = cfCountry || vercelCountry;
+  const cityHeader = cfCountry ? cfCity : vercelCity;
 
   const rawUserAgent = req.headers.get("user-agent") || "Unknown Browser / Client";
 

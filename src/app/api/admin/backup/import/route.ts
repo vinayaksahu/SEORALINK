@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { getSession } from "@/lib/auth";
+import { randomBytes } from "node:crypto";
+import { getSession, hashPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
 import * as XLSX from "xlsx";
+import { recordActivity } from "@/lib/auditLogger";
 
 interface BackupDataPayload {
   systemConfigs: any[];
@@ -118,104 +120,133 @@ export async function POST(req: Request) {
         // Note: systemConfig is global / admin configuration, not wiped by sub-admin
       }
 
-      // 2. Restore SystemConfig
+      // 2. Restore SystemConfig — strictly scoped to non-sensitive keys belonging to THIS admin branch
+      const allowedSuffixes = [`_${session.userId}`, `_${session.customId}`];
+      const forbiddenConfigKey = /(MNEMONIC|SECRET|PASSWORD|PASS|TOKEN|PRIVATE|API_?KEY|SESSION_REVOKED|SECURITY_|DEPOSIT_KILL_SWITCH|USDT_BSC_CONTRACT|BSC_RPC_URL|DEPOSIT_PROCESSING_MODE|DEPOSIT_REQUIRED_CONFIRMATIONS)/i;
+
       for (const c of data.systemConfigs) {
         if (!c.key) continue;
+        const keyStr = String(c.key).trim();
+        if (
+          forbiddenConfigKey.test(keyStr) ||
+          !allowedSuffixes.some((suffix) => keyStr.endsWith(suffix))
+        ) {
+          continue; // Block global, sensitive, or cross-branch config modification
+        }
         await db.systemConfig.upsert({
-          where: { key: String(c.key) },
+          where: { key: keyStr },
           update: {
             value: String(c.value ?? ""),
             description: c.description ? String(c.description) : null,
           },
           create: {
-            id: c.id ? String(c.id) : undefined,
-            key: String(c.key),
+            key: keyStr,
             value: String(c.value ?? ""),
             description: c.description ? String(c.description) : null,
           },
         });
       }
 
-      // 3. Restore Users - Pass 1: Insert branch users without sponsorId to avoid FK errors (skip SUPER_ROOT_ADMIN)
+      // 3. Restore Users - Pass 1: Insert branch users strictly scoped to this branch (never overwrite other branches or credentials)
+      const branchUserIds = new Set<string>([session.userId]);
+      const existingBranchUsers = await db.user.findMany({
+        where: { adminId: session.userId, role: "USER" },
+        select: { id: true },
+      });
+      for (const eu of existingBranchUsers) branchUserIds.add(eu.id);
+
       for (const u of data.users) {
         if (!u.id || !u.email) continue;
         if (u.role === "SUPER_ROOT_ADMIN" || u.customId === "SUPERROOT") continue;
-        const isSelf = u.id === session.userId;
+        const uid = String(u.id);
+        const isSelf = uid === session.userId;
+
+        const existingById = await db.user.findUnique({
+          where: { id: uid },
+          select: { id: true, adminId: true, role: true },
+        });
+        // Reject cross-branch user overwrite or role hijacking
+        if (existingById && !isSelf && (existingById.adminId !== session.userId || existingById.role !== "USER")) {
+          continue;
+        }
+
         const validRole = isSelf ? session.role : "USER";
         const validAdminId = isSelf ? null : session.userId;
         const validStatus = ["INACTIVE", "ACTIVE", "SUSPENDED", "BLOCKED"].includes(u.status)
           ? u.status
           : "INACTIVE";
 
-        await db.user.upsert({
-          where: { id: String(u.id) },
-          update: {
-            customId: String(u.customId || `SL${Math.floor(100000 + Math.random() * 900000)}`),
-            fullName: String(u.fullName || "Member"),
-            email: String(u.email),
-            phone: u.phone ? String(u.phone) : null,
-            passwordHash: String(u.passwordHash),
-            transactionPin: u.transactionPin ? String(u.transactionPin) : null,
-            role: validRole,
-            status: validStatus,
-            referralCode: String(u.referralCode || u.customId),
-            adminId: validAdminId,
-            usdtAddress: u.usdtAddress ? String(u.usdtAddress) : null,
-            usdtNetwork: u.usdtNetwork ? String(u.usdtNetwork) : "USDT_BEP20",
-            currentTier: Number(u.currentTier || 0),
-            directCount: Number(u.directCount || 0),
-            fundBalance: String(u.fundBalance ?? 0),
-            incomeBalance: String(u.incomeBalance ?? 0),
-            totalEarned: String(u.totalEarned ?? 0),
-            totalWithdrawn: String(u.totalWithdrawn ?? 0),
-            createdAt: u.createdAt ? new Date(u.createdAt) : undefined,
-            updatedAt: u.updatedAt ? new Date(u.updatedAt) : undefined,
-          },
-          create: {
-            id: String(u.id),
-            customId: String(u.customId || `SL${Math.floor(100000 + Math.random() * 900000)}`),
-            fullName: String(u.fullName || "Member"),
-            email: String(u.email),
-            phone: u.phone ? String(u.phone) : null,
-            passwordHash: String(u.passwordHash),
-            transactionPin: u.transactionPin ? String(u.transactionPin) : null,
-            role: validRole,
-            status: validStatus,
-            referralCode: String(u.referralCode || u.customId),
-            adminId: validAdminId,
-            sponsorId: null, // Linked in pass 2
-            usdtAddress: u.usdtAddress ? String(u.usdtAddress) : null,
-            usdtNetwork: u.usdtNetwork ? String(u.usdtNetwork) : "USDT_BEP20",
-            currentTier: Number(u.currentTier || 0),
-            directCount: Number(u.directCount || 0),
-            fundBalance: String(u.fundBalance ?? 0),
-            incomeBalance: String(u.incomeBalance ?? 0),
-            totalEarned: String(u.totalEarned ?? 0),
-            totalWithdrawn: String(u.totalWithdrawn ?? 0),
-            createdAt: u.createdAt ? new Date(u.createdAt) : undefined,
-            updatedAt: u.updatedAt ? new Date(u.updatedAt) : undefined,
-          },
-        });
+        if (existingById) {
+          // Never overwrite passwordHash or transactionPin from uploaded backup files
+          await db.user.update({
+            where: { id: uid },
+            data: {
+              fullName: String(u.fullName || "Member"),
+              email: String(u.email),
+              phone: u.phone ? String(u.phone) : null,
+              role: validRole,
+              status: validStatus,
+              adminId: validAdminId,
+              usdtAddress: u.usdtAddress ? String(u.usdtAddress) : null,
+              usdtNetwork: u.usdtNetwork ? String(u.usdtNetwork) : "USDT_BEP20",
+              currentTier: Number(u.currentTier || 0),
+              directCount: Number(u.directCount || 0),
+            },
+          });
+        } else {
+          const fallbackPwHash = await hashPassword(randomBytes(24).toString("base64url"));
+          await db.user.create({
+            data: {
+              id: uid,
+              customId: String(u.customId || `SL${Math.floor(100000 + Math.random() * 900000)}`),
+              fullName: String(u.fullName || "Member"),
+              email: String(u.email),
+              phone: u.phone ? String(u.phone) : null,
+              passwordHash: fallbackPwHash,
+              transactionPin: null,
+              role: validRole,
+              status: validStatus,
+              referralCode: String(u.referralCode || u.customId),
+              adminId: validAdminId,
+              sponsorId: null, // Linked in pass 2
+              usdtAddress: u.usdtAddress ? String(u.usdtAddress) : null,
+              usdtNetwork: u.usdtNetwork ? String(u.usdtNetwork) : "USDT_BEP20",
+              currentTier: Number(u.currentTier || 0),
+              directCount: Number(u.directCount || 0),
+              fundBalance: String(u.fundBalance ?? 0),
+              incomeBalance: String(u.incomeBalance ?? 0),
+              totalEarned: String(u.totalEarned ?? 0),
+              totalWithdrawn: String(u.totalWithdrawn ?? 0),
+              createdAt: u.createdAt ? new Date(u.createdAt) : undefined,
+              updatedAt: u.updatedAt ? new Date(u.updatedAt) : undefined,
+            },
+          });
+        }
+        branchUserIds.add(uid);
       }
 
-      // 3. Restore Users - Pass 2: Link sponsor referrals
+      // 3. Restore Users - Pass 2: Link sponsor referrals strictly within this branch
       for (const u of data.users) {
         if (u.role === "SUPER_ROOT_ADMIN" || u.customId === "SUPERROOT") continue;
-        if (u.id && u.sponsorId && String(u.sponsorId) !== String(u.id)) {
+        const uid = String(u.id || "");
+        const sid = String(u.sponsorId || "");
+        if (uid && sid && sid !== uid && branchUserIds.has(uid) && branchUserIds.has(sid)) {
           try {
             await db.user.update({
-              where: { id: String(u.id) },
-              data: { sponsorId: String(u.sponsorId) },
+              where: { id: uid },
+              data: { sponsorId: sid },
             });
           } catch (err) {
-            console.warn(`[Restore User Sponsor Link Warn] User ${u.id}:`, err);
+            console.warn(`[Restore User Sponsor Link Warn] User ${uid}:`, err);
           }
         }
       }
 
-      // 4. Restore QueueEntries
+      // 4. Restore QueueEntries (strictly branch-owned)
       for (const q of data.queueEntries) {
-        if (!q.id || !q.userId) continue;
+        if (!q.id || !q.userId || !branchUserIds.has(String(q.userId))) continue;
+        const existing = await db.queueEntry.findUnique({ where: { id: String(q.id) }, select: { adminId: true } });
+        if (existing && existing.adminId !== session.userId) continue;
         const validStatus = ["WAITING", "COMPLETED"].includes(q.status) ? q.status : "WAITING";
         await db.queueEntry.upsert({
           where: { id: String(q.id) },
@@ -244,9 +275,11 @@ export async function POST(req: Request) {
         });
       }
 
-      // 5. Restore LedgerEntries
+      // 5. Restore LedgerEntries (strictly branch-owned)
       for (const l of data.ledgerEntries) {
-        if (!l.id || !l.userId) continue;
+        if (!l.id || !l.userId || !branchUserIds.has(String(l.userId))) continue;
+        const existing = await db.ledgerEntry.findUnique({ where: { id: String(l.id) }, select: { userId: true } });
+        if (existing && !branchUserIds.has(existing.userId)) continue;
         await db.ledgerEntry.upsert({
           where: { id: String(l.id) },
           update: {
@@ -278,9 +311,11 @@ export async function POST(req: Request) {
         });
       }
 
-      // 6. Restore DepositRequests
+      // 6. Restore DepositRequests (strictly branch-owned)
       for (const d of data.depositRequests) {
-        if (!d.id || !d.userId) continue;
+        if (!d.id || !d.userId || !branchUserIds.has(String(d.userId))) continue;
+        const existing = await db.depositRequest.findUnique({ where: { id: String(d.id) }, select: { userId: true } });
+        if (existing && !branchUserIds.has(existing.userId)) continue;
         const validStatus = ["PENDING", "APPROVED", "REJECTED"].includes(d.status) ? d.status : "PENDING";
         await db.depositRequest.upsert({
           where: { id: String(d.id) },
@@ -311,9 +346,11 @@ export async function POST(req: Request) {
         });
       }
 
-      // 7. Restore WithdrawalRequests
+      // 7. Restore WithdrawalRequests (strictly branch-owned)
       for (const w of data.withdrawalRequests) {
-        if (!w.id || !w.userId) continue;
+        if (!w.id || !w.userId || !branchUserIds.has(String(w.userId))) continue;
+        const existing = await db.withdrawalRequest.findUnique({ where: { id: String(w.id) }, select: { userId: true } });
+        if (existing && !branchUserIds.has(existing.userId)) continue;
         const validStatus = ["PENDING", "APPROVED", "REJECTED"].includes(w.status) ? w.status : "PENDING";
         await db.withdrawalRequest.upsert({
           where: { id: String(w.id) },
@@ -350,9 +387,11 @@ export async function POST(req: Request) {
         });
       }
 
-      // 8. Restore SupportTickets
+      // 8. Restore SupportTickets (strictly branch-owned)
       for (const t of data.supportTickets) {
-        if (!t.id || !t.userId) continue;
+        if (!t.id || !t.userId || !branchUserIds.has(String(t.userId))) continue;
+        const existing = await db.supportTicket.findUnique({ where: { id: String(t.id) }, select: { userId: true } });
+        if (existing && !branchUserIds.has(existing.userId)) continue;
         await db.supportTicket.upsert({
           where: { id: String(t.id) },
           update: {
@@ -377,6 +416,18 @@ export async function POST(req: Request) {
           },
         });
       }
+
+      await recordActivity({
+        req,
+        userId: session.userId,
+        customId: session.customId,
+        fullName: session.fullName,
+        role: session.role,
+        adminId: session.userId,
+        action: "BACKUP_RESTORED",
+        category: "SECURITY",
+        details: { mode, filename: file.name, summary },
+      });
 
       return NextResponse.json({
         success: true,

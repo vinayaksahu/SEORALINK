@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { randomBytes } from "node:crypto";
 import { getSession, hashPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { recordActivity } from "@/lib/auditLogger";
 
 export async function GET() {
   try {
@@ -162,7 +164,8 @@ export async function POST(req: NextRequest) {
     });
 
     if (!existingGenesis) {
-      const genesisPasswordHash = await hashPassword("Genesis@123456");
+      // Never use a hardcoded password for newly spawned Genesis nodes
+      const genesisPasswordHash = await hashPassword(randomBytes(24).toString("base64url"));
       const randomGenesisDigits = Math.floor(100000 + Math.random() * 900000);
       const genesisCustomId = `SL${randomGenesisDigits}`;
 
@@ -195,6 +198,19 @@ export async function POST(req: NextRequest) {
         },
       });
     }
+
+    await recordActivity({
+      req,
+      userId: session.userId,
+      customId: session.customId,
+      fullName: session.fullName,
+      role: session.role,
+      action: "ADMIN_CREATED",
+      category: "SECURITY",
+      targetUserId: newAdmin.id,
+      targetCustomId: newAdmin.customId,
+      details: { email: newAdmin.email, fullName: newAdmin.fullName },
+    });
 
     return NextResponse.json({
       success: true,
@@ -243,6 +259,18 @@ export async function PATCH(req: NextRequest) {
         where: { id: adminId },
         data: { status: updatedStatus },
       });
+      await recordActivity({
+        req,
+        userId: session.userId,
+        customId: session.customId,
+        fullName: session.fullName,
+        role: session.role,
+        action: "ADMIN_STATUS_CHANGED",
+        category: "SECURITY",
+        targetUserId: targetAdmin.id,
+        targetCustomId: targetAdmin.customId,
+        details: { from: targetAdmin.status, to: updatedStatus },
+      });
       return NextResponse.json({
         success: true,
         message: `Admin ${targetAdmin.customId} status updated to ${updatedStatus}.`,
@@ -250,9 +278,9 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === "RESET_PASSWORD") {
-      if (!newPassword || newPassword.trim().length < 6) {
+      if (!newPassword || newPassword.trim().length < 8 || !/[a-zA-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
         return NextResponse.json(
-          { error: "New password must be at least 6 characters." },
+          { error: "New password must be at least 8 characters and include letters and numbers." },
           { status: 400 }
         );
       }
@@ -260,6 +288,18 @@ export async function PATCH(req: NextRequest) {
       await db.user.update({
         where: { id: adminId },
         data: { passwordHash },
+      });
+      await recordActivity({
+        req,
+        userId: session.userId,
+        customId: session.customId,
+        fullName: session.fullName,
+        role: session.role,
+        action: "ADMIN_PASSWORD_RESET",
+        category: "SECURITY",
+        targetUserId: targetAdmin.id,
+        targetCustomId: targetAdmin.customId,
+        details: { sessionsInvalidated: true },
       });
       return NextResponse.json({
         success: true,
@@ -321,9 +361,9 @@ export async function PATCH(req: NextRequest) {
       }
 
       if (password && password.trim()) {
-        if (password.trim().length < 6) {
+        if (password.trim().length < 8 || !/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
           return NextResponse.json(
-            { error: "Password must be at least 6 characters." },
+            { error: "Password must be at least 8 characters and include letters and numbers." },
             { status: 400 }
           );
         }
@@ -348,6 +388,22 @@ export async function PATCH(req: NextRequest) {
           phone: true,
           role: true,
           status: true,
+        },
+      });
+
+      await recordActivity({
+        req,
+        userId: session.userId,
+        customId: session.customId,
+        fullName: session.fullName,
+        role: session.role,
+        action: "ADMIN_PROFILE_UPDATED_BY_SUPER_ROOT",
+        category: "SECURITY",
+        targetUserId: updated.id,
+        targetCustomId: updated.customId,
+        details: {
+          fieldsChanged: Object.keys(updateData).filter((k) => k !== "passwordHash"),
+          passwordReset: Boolean(updateData.passwordHash),
         },
       });
 

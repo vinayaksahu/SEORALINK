@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { verifySessionToken } from "@/lib/auth";
+import { validateSessionTokenAgainstDb } from "@/lib/auth";
 
 export async function POST(req: Request) {
   const cookieStore = await cookies();
   const adminToken = cookieStore.get("sl_admin_session")?.value;
 
   if (adminToken) {
-    const verifiedAdmin = await verifySessionToken(adminToken);
+    const verifiedAdmin = await validateSessionTokenAgainstDb(adminToken);
     if (verifiedAdmin && (verifiedAdmin.role === "ADMIN" || verifiedAdmin.role === "SUPER_ADMIN")) {
       const isProduction = process.env.NODE_ENV === "production";
       // Restore Admin session
@@ -16,8 +16,10 @@ export async function POST(req: Request) {
         secure: isProduction,
         sameSite: "lax",
         path: "/",
-        maxAge: 60 * 60 * 24 * 7,
+        maxAge: 60 * 60 * 12,
       });
+    } else {
+      cookieStore.delete("sl_session");
     }
   }
 

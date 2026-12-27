@@ -1,41 +1,40 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { jwtVerify } from "jose";
+import { verifySessionToken } from "@/lib/auth";
 
-const secretKey = process.env.JWT_SECRET || "seoralink-default-jwt-secret-key-2026-auth";
-const encodedKey = new TextEncoder().encode(secretKey);
-
-async function checkIsAdmin(token?: string): Promise<boolean> {
-  if (!token) return false;
-  try {
-    const { payload } = await jwtVerify(token, encodedKey, {
-      algorithms: ["HS256"],
-    });
-    return payload.role === "ADMIN" || payload.role === "SUPER_ADMIN";
-  } catch {
-    return false;
+function getSafeRedirectTarget(redirectParam: string | null, isAdmin: boolean, isSuperRoot: boolean, referer: string): string {
+  if (isSuperRoot || redirectParam === "/superrootadminlogin" || referer.includes("/superrootadmin")) {
+    return "/superrootadminlogin";
   }
+  if (isAdmin || redirectParam === "/adminlogin" || referer.includes("/admin")) {
+    return "/adminlogin";
+  }
+  // Only allow relative single-slash paths (blocks //evil.com open redirect)
+  if (redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//") && !redirectParam.includes("\\")) {
+    return redirectParam;
+  }
+  return "/login";
 }
 
-export async function POST(req: Request) {
+async function handleLogout(req: Request) {
   const cookieStore = await cookies();
   const token = cookieStore.get("sl_session")?.value;
-  const isAdmin = await checkIsAdmin(token);
+  const payload = token ? await verifySessionToken(token) : null;
+  const isAdmin = payload?.role === "ADMIN" || payload?.role === "SUPER_ADMIN";
+  const isSuperRoot = payload?.role === "SUPER_ROOT_ADMIN";
 
   cookieStore.delete("sl_session");
   cookieStore.delete("sl_admin_session");
+  cookieStore.delete("sl_super_session");
   cookieStore.delete("sl_impersonating");
 
   const url = new URL(req.url);
-  const redirectParam = url.searchParams.get("redirect");
-  const referer = req.headers.get("referer") || "";
-
-  let target = "/login";
-  if (isAdmin || redirectParam === "/adminlogin" || referer.includes("/admin")) {
-    target = "/adminlogin";
-  } else if (redirectParam) {
-    target = redirectParam;
-  }
+  const target = getSafeRedirectTarget(
+    url.searchParams.get("redirect"),
+    isAdmin,
+    isSuperRoot,
+    req.headers.get("referer") || ""
+  );
 
   const accept = req.headers.get("accept") || "";
   if (accept.includes("application/json") && !accept.includes("text/html")) {
@@ -49,25 +48,10 @@ export async function POST(req: Request) {
   return NextResponse.redirect(`${url.origin}${target}`, { status: 303 });
 }
 
+export async function POST(req: Request) {
+  return handleLogout(req);
+}
+
 export async function GET(req: Request) {
-  const cookieStore = await cookies();
-  const token = cookieStore.get("sl_session")?.value;
-  const isAdmin = await checkIsAdmin(token);
-
-  cookieStore.delete("sl_session");
-  cookieStore.delete("sl_admin_session");
-  cookieStore.delete("sl_impersonating");
-
-  const url = new URL(req.url);
-  const redirectParam = url.searchParams.get("redirect");
-  const referer = req.headers.get("referer") || "";
-
-  let target = "/login";
-  if (isAdmin || redirectParam === "/adminlogin" || referer.includes("/admin")) {
-    target = "/adminlogin";
-  } else if (redirectParam) {
-    target = redirectParam;
-  }
-
-  return NextResponse.redirect(`${url.origin}${target}`, { status: 303 });
+  return handleLogout(req);
 }

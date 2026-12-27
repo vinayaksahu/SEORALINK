@@ -24,9 +24,12 @@ export async function GET(req: Request) {
       ],
     };
 
+    const allowedConfigSuffixes = [`_${session.userId}`, `_${session.customId}`];
+    const sensitiveKeyRegex = /(MNEMONIC|SECRET|PASSWORD|PASS|TOKEN|PRIVATE|API_?KEY|SESSION_REVOKED|SECURITY_|DEPOSIT_KILL_SWITCH|USDT_BSC_CONTRACT|BSC_RPC_URL)/i;
+
     // Fetch all database records strictly isolated to this admin's branch
     const [
-      systemConfigs,
+      allSystemConfigs,
       users,
       queueEntries,
       ledgerEntries,
@@ -66,8 +69,16 @@ export async function GET(req: Request) {
       }),
     ]);
 
-    // Format for serialization (convert Decimals to string/number and Dates to ISO strings)
-    const formattedUsers = users.map((u) => ({
+    // Strictly restrict exported configs to non-sensitive keys belonging to THIS admin branch
+    // (Prevents leaking DEPOSIT_MASTER_MNEMONIC, global configs, or other branches' configs)
+    const systemConfigs = allSystemConfigs.filter(
+      (c) =>
+        !sensitiveKeyRegex.test(c.key) &&
+        allowedConfigSuffixes.some((suffix) => c.key.endsWith(suffix))
+    );
+
+    // Format for serialization (strip passwordHash & transactionPin; convert Decimals/Dates)
+    const formattedUsers = users.map(({ passwordHash: _ph, transactionPin: _tp, ...u }) => ({
       ...u,
       fundBalance: u.fundBalance.toString(),
       incomeBalance: u.incomeBalance.toString(),

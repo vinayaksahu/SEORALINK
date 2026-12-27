@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { recordActivity } from "@/lib/auditLogger";
 
 export async function GET(req: Request) {
   try {
@@ -160,6 +161,25 @@ export async function POST(req: Request) {
         }
       }
     }
+
+    const maskedConfigs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(configs)) {
+      if (typeof v === "string") {
+        maskedConfigs[k] = /(MNEMONIC|SECRET|PASSWORD|PASS|TOKEN|PRIVATE|KEY)/i.test(k) ? "[REDACTED]" : v;
+      }
+    }
+
+    await recordActivity({
+      req,
+      userId: session.userId,
+      customId: session.customId,
+      fullName: session.fullName,
+      role: session.role,
+      action: isBranchScoped ? "BRANCH_CONFIG_UPDATED" : "GLOBAL_CONFIG_UPDATED",
+      category: "SECURITY",
+      targetCustomId: isBranchScoped ? String(adminId) : undefined,
+      details: { adminId: isBranchScoped ? adminId : "GLOBAL", configs: maskedConfigs },
+    });
 
     return NextResponse.json({
       success: true,

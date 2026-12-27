@@ -5,16 +5,20 @@ import { hashPassword } from "../src/lib/auth";
 async function main() {
   console.log("🌱 Starting SEORALINK database seeder...");
 
-  // 1. Create Super Root Admin Master account
-  const superRootEmail = "superroot@seoralink.com";
+  // 1. Create Super Root Admin Master account (require env var; never hardcode passwords in git)
+  const superRootEmail = (process.env.SEED_SUPERROOT_EMAIL || "superroot@seoralink.com").trim().toLowerCase();
+  const superRootPassword = process.env.SEED_SUPERROOT_PASSWORD?.trim();
   const existingSuperRoot = await db.user.findFirst({
     where: {
       OR: [{ email: superRootEmail }, { customId: "SUPERROOT" }, { role: "SUPER_ROOT_ADMIN" }],
     },
   });
 
-  const superRootPasswordHash = await hashPassword("6260552217");
   if (!existingSuperRoot) {
+    if (!superRootPassword || superRootPassword.length < 12) {
+      throw new Error("SEED_SUPERROOT_PASSWORD (min 12 chars) must be set in environment variables to create SUPERROOT.");
+    }
+    const superRootPasswordHash = await hashPassword(superRootPassword);
     const superRoot = await db.user.create({
       data: {
         customId: "SUPERROOT",
@@ -28,7 +32,11 @@ async function main() {
       },
     });
     console.log("👑 Super Root Admin created:", superRoot.email, "(ID: SUPERROOT, login: /superrootadminlogin)");
-  } else {
+  } else if (superRootPassword) {
+    if (superRootPassword.length < 12) {
+      throw new Error("SEED_SUPERROOT_PASSWORD must be at least 12 characters.");
+    }
+    const superRootPasswordHash = await hashPassword(superRootPassword);
     await db.user.update({
       where: { id: existingSuperRoot.id },
       data: {
@@ -36,7 +44,9 @@ async function main() {
         role: "SUPER_ROOT_ADMIN",
       },
     });
-    console.log("👑 Super Root Admin updated with password '6260552217':", existingSuperRoot.email);
+    console.log("👑 Super Root Admin password rotated from SEED_SUPERROOT_PASSWORD:", existingSuperRoot.email);
+  } else {
+    console.log("ℹ️ Super Root Admin already exists (password left unchanged; set SEED_SUPERROOT_PASSWORD to rotate).");
   }
 
   // 2. Create or Update Parallel Admin Branch 1
@@ -48,7 +58,11 @@ async function main() {
   });
 
   if (!admin) {
-    const adminPasswordHash = await hashPassword("Admin@123456");
+    const adminPassword = process.env.SEED_ADMIN_PASSWORD?.trim();
+    if (!adminPassword || adminPassword.length < 12) {
+      throw new Error("SEED_ADMIN_PASSWORD (min 12 chars) must be set in environment variables to create SL000001.");
+    }
+    const adminPasswordHash = await hashPassword(adminPassword);
     admin = await db.user.create({
       data: {
         customId: "SL000001",
@@ -73,7 +87,11 @@ async function main() {
   });
 
   if (!existingGenesis) {
-    const genesisPasswordHash = await hashPassword("Genesis@123456");
+    const genesisPassword = process.env.SEED_GENESIS_PASSWORD?.trim();
+    if (!genesisPassword || genesisPassword.length < 12) {
+      throw new Error("SEED_GENESIS_PASSWORD (min 12 chars) must be set in environment variables to create SL100000.");
+    }
+    const genesisPasswordHash = await hashPassword(genesisPassword);
     const genesis = await db.user.create({
       data: {
         customId: "SL100000",
